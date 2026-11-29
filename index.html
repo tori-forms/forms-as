@@ -8,6 +8,8 @@ if(Math.min(screen.width,screen.height)>=600&&matchMedia('(pointer:coarse)').mat
 <title>t'order AS 현황</title>
 <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAABCGlDQ1BJQ0MgUHJvZmlsZQAAeJxjYGA8wQAELAYMDLl5JUVB7k4KEZFRCuwPGBiBEAwSk4sLGHADoKpv1yBqL+viUYcLcKakFicD6Q9ArFIEtBxopAiQLZIOYWuA2EkQtg2IXV5SUAJkB4DYRSFBzkB2CpCtkY7ETkJiJxcUgdT3ANk2uTmlyQh3M/Ck5oUGA2kOIJZhKGYIYnBncAL5H6IkfxEDg8VXBgbmCQixpJkMDNtbGRgkbiHEVBYwMPC3MDBsO48QQ4RJQWJRIliIBYiZ0tIYGD4tZ2DgjWRgEL7AwMAVDQsIHG5TALvNnSEfCNMZchhSgSKeDHkMyQx6QJYRgwGDIYMZAKbWPz9HbOBQAAACM0lEQVR4nO2TMWhaQRjH77t778l7T2IFBSW8IoUOWUrBVJRODhksVCxYQekS3DKLS+zm0DaTWEIHRQfbl4DyRGggwZfWIWR06JChpSChkNEM8ip6dx0ehGBMU0iXFn/T3f+4j//3v+8QWrBgwX8PXKcDYIxvURcA4Lrifw8H4DtYxAAYsG35gpWVlY2NDbiErV8tMivZxgPa3XsPHzzm0lv3fcY544xzzi7h8XhisRjnHAA45xenN7smhADAu+3tL9++vnzy7KmgfPxkfj48lCRpa2ur1+utrq7u7u4OBoNyuez1ek9PT3VdV1W1Xq8fHBz4/f4Ll3M6AADG2NLSUjD0CKyfxo/v6ovnXsXpkOVsNhsOh4fDYSKR0DRtMBgoipLL5SqViiiKmUwmEomcn5+PRqPZSGb2giBMp9PNzc2zs7Nqtaq///DqzWvGWD6fFwQhnU6XSiVd14fDYaFQcLlcDofD5/MdHx9LkrS+vn41EmFuUKqqyrKMEKKcybJMKbXzVRSFECLLsmVZCKHxeLy3t2dZlmVZqVRKFMXJZDJTav4sn5ycFIvFYDDYarV0Xd/Z2TFN0+12E0K63W6tVjMMAwD6/X4oFEomkxhjVVWn0+nNHVBKEULNZjMajTqdTsMw4vE4Y6zRaCwvLxNC2u322tqapmn7+/vNZtM0zaOjo06nEwgEOOdz7f6O23+3+fcBgBBCKeWcE0IQQpRSjLH9ErZij7/twF780T9YsGDBv8gvOuvwC2bIq7IAAAAASUVORK5CYII=">
 <style>
+/* v3.57: 비번 칸을 type=text+가림 처리. 크롬이 비번으로 안 봐서 유출 경고/저장 팝업이 안 뜸 */
+.pw-mask{-webkit-text-security:disc;text-security:disc;}
 :root {
   /* Pillow · Light — 소프트 프리미엄 · 티얼 액센트 */
   --bg:#f7f8fa;--surface:#ffffff;--surface2:#f3f4f6;
@@ -1121,7 +1123,7 @@ window.addEventListener('DOMContentLoaded', function(){
     <div style="font-size:36px;margin-bottom:12px;">🔐</div>
     <div style="font-size:16px;font-weight:700;margin-bottom:6px;">AS 현황 조회</div>
     <div style="font-size:13px;color:var(--text2);margin-bottom:20px;">접근 코드를 입력해주세요</div>
-    <input type="password" id="client-gate-pw" placeholder="접근 코드" style="width:100%;text-align:center;font-size:16px;letter-spacing:4px;margin-bottom:12px;" oninput="checkClientGate()" autocomplete="off" maxlength="8">
+    <input type="text" class="pw-mask" autocapitalize="off" spellcheck="false" data-lpignore="true" id="client-gate-pw" placeholder="접근 코드" style="width:100%;text-align:center;font-size:16px;letter-spacing:4px;margin-bottom:12px;" oninput="checkClientGate()" autocomplete="off" maxlength="8">
     <div id="client-gate-err" style="color:var(--red-text);font-size:12px;min-height:18px;"></div>
   </div>
 </div>
@@ -2121,8 +2123,8 @@ window.addEventListener('DOMContentLoaded', function(){
       <div class="login-sub" id="pw-login-sub">비밀번호를 입력해주세요</div>
       <div style="font-size:13px;color:var(--text2);margin:14px 0 10px;font-weight:600;" id="pw-login-name">—</div>
       <div class="login-master-row" style="flex-direction:column;gap:10px;">
-        <input type="password" id="pw-login-input1" placeholder="비밀번호" style="width:100%;height:52px;font-size:16px;text-align:center;border-radius:12px;" autocomplete="off" onkeydown="if(event.key==='Enter') pwLoginSubmit()">
-        <input type="password" id="pw-login-input2" placeholder="비밀번호 확인 (다시 입력)" style="width:100%;height:52px;font-size:16px;text-align:center;border-radius:12px;display:none;" autocomplete="off" onkeydown="if(event.key==='Enter') pwLoginSubmit()">
+        <input type="text" class="pw-mask" autocapitalize="off" spellcheck="false" data-lpignore="true" id="pw-login-input1" placeholder="비밀번호" style="width:100%;height:52px;font-size:16px;text-align:center;border-radius:12px;" autocomplete="off" onkeydown="if(event.key==='Enter') pwLoginSubmit()">
+        <input type="text" class="pw-mask" autocapitalize="off" spellcheck="false" data-lpignore="true" id="pw-login-input2" placeholder="비밀번호 확인 (다시 입력)" style="width:100%;height:52px;font-size:16px;text-align:center;border-radius:12px;display:none;" autocomplete="off" onkeydown="if(event.key==='Enter') pwLoginSubmit()">
         <button class="btn btn-primary" style="width:100%;height:50px;font-size:16px;font-weight:700;border-radius:12px;" onclick="pwLoginSubmit()" id="pw-login-btn">확인</button>
       </div>
       <button class="login-back-btn" onclick="pwLoginBack()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>뒤로</button>
@@ -2135,7 +2137,7 @@ window.addEventListener('DOMContentLoaded', function(){
       <div class="login-grid" id="admin-login-grid" style="margin-bottom:16px;"></div>
       <div style="font-size:12px;color:var(--text2);margin-bottom:6px;" id="admin-selected-name">선택된 관리자: —</div>
       <div class="login-master-row">
-        <input type="password" id="master-pw" placeholder="관리자 비밀번호" style="width:100%;" onkeydown="if(event.key==='Enter') loginMaster()">
+        <input type="text" class="pw-mask" autocapitalize="off" spellcheck="false" data-lpignore="true" id="master-pw" placeholder="관리자 비밀번호" style="width:100%;" autocomplete="off" onkeydown="if(event.key==='Enter') loginMaster()">
         <button class="btn btn-primary" onclick="loginMaster()">확인</button>
       </div>
       <button class="login-back-btn" onclick="showLoginStep1()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>뒤로</button>
@@ -2153,15 +2155,15 @@ window.addEventListener('DOMContentLoaded', function(){
     <div style="font-size:12px;color:var(--text2);margin-bottom:14px;" id="change-pw-user">사용자: —</div>
     <div class="form-group" style="margin-bottom:10px;">
       <label class="form-label">현재 비밀번호</label>
-      <input type="password" id="cpw-current" placeholder="현재 비밀번호 (없으면 빈칸)" style="width:100%;" autocomplete="off">
+      <input type="text" class="pw-mask" autocapitalize="off" spellcheck="false" data-lpignore="true" id="cpw-current" placeholder="현재 비밀번호 (없으면 빈칸)" style="width:100%;" autocomplete="off">
     </div>
     <div class="form-group" style="margin-bottom:10px;">
       <label class="form-label">새 비밀번호</label>
-      <input type="password" id="cpw-new1" placeholder="새 비밀번호 (4자 이상)" style="width:100%;" autocomplete="off" minlength="4">
+      <input type="text" class="pw-mask" autocapitalize="off" spellcheck="false" data-lpignore="true" id="cpw-new1" placeholder="새 비밀번호 (4자 이상)" style="width:100%;" autocomplete="off" minlength="4">
     </div>
     <div class="form-group" style="margin-bottom:14px;">
       <label class="form-label">새 비밀번호 확인</label>
-      <input type="password" id="cpw-new2" placeholder="다시 입력" style="width:100%;" autocomplete="off" minlength="4">
+      <input type="text" class="pw-mask" autocapitalize="off" spellcheck="false" data-lpignore="true" id="cpw-new2" placeholder="다시 입력" style="width:100%;" autocomplete="off" minlength="4">
     </div>
     <div id="cpw-error" style="color:var(--red-text);font-size:12px;min-height:18px;margin-bottom:8px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
@@ -11072,7 +11074,7 @@ function _finUnlock() {
         : er === 'no_pin' ? '2차 암호가 아직 없어요 — [🔒 2차 암호 설정]으로 먼저 정해주세요.' : '불러오기 실패 — 잠시 후 다시 시도해주세요.', 'error');
     } catch(e) { notify('서버 연결 실패 — 잠시 후 다시 시도해주세요.', 'error'); }
   }, '열기');
-  try { const el = document.getElementById('prompt-modal-input'); if(el) el.type = 'password'; } catch(e) {}
+  try { const el = document.getElementById('prompt-modal-input'); if(el) el.classList.add('pw-mask'); } catch(e) {}
 }
 async function saveFinance() {
   if(!isFullAdmin()) { notify('경영 분석 저장은 총괄(T5·마스터)만 가능합니다.', 'error'); return; }
@@ -11683,7 +11685,7 @@ function _finHash(s) {
 function _finPinSetup() {
   if(!isFullAdmin()) return;
   // ⭐ v3.24: 설정·변경은 서버(setFinPin)가 현재 암호를 확인. 해제는 없음 (연봉 화면은 항상 2차 암호)
-  const _pw = () => { try { const el = document.getElementById('prompt-modal-input'); if(el) el.type = 'password'; } catch(e) {} };
+  const _pw = () => { try { const el = document.getElementById('prompt-modal-input'); if(el) el.classList.add('pw-mask'); } catch(e) {} };
   openPromptModal('🔒 현재 2차 암호 확인', '2차 암호를 바꾸려면 현재 암호를 입력하세요. (처음 설정이면 비워두세요)', '현재 2차 암호', (cur) => {
     setTimeout(() => {
       openPromptModal('🔒 새 2차 암호', '경영분석(연봉)을 열 때 묻는 암호예요. 4자 이상.', '새 2차 암호', async (v) => {
@@ -20026,7 +20028,7 @@ async function resetWorkerPassword(name) {
     let adminHash = '';
     try { adminHash = JSON.parse(localStorage.getItem('fa_pw_ok') || '{}')[MASTER_NAME] || ''; } catch(e) {}
     if(!adminHash) {
-      const pw = await new Promise(res => { openPromptModal('마스터 확인', '초기화하려면 마스터 비밀번호를 입력하세요.', '마스터 비밀번호', v => res(v || ''), '확인', '', () => res('')); const el = document.getElementById('prompt-modal-input'); if(el) el.type = 'password'; });
+      const pw = await new Promise(res => { openPromptModal('마스터 확인', '초기화하려면 마스터 비밀번호를 입력하세요.', '마스터 비밀번호', v => res(v || ''), '확인', '', () => res('')); const el = document.getElementById('prompt-modal-input'); if(el) el.classList.add('pw-mask'); });
       if(!pw) return;
       adminHash = await sha256(pw);
     }
