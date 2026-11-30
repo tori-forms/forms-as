@@ -17917,7 +17917,10 @@ function srTogAll(i, on) {
 function srQuote(i) {
   const n = window._srGroups[i], rows = specialReqList.filter(x => x.batch === n);
   const works = [...new Set(rows.map(r => r.work).filter(Boolean))].join('·');
-  return issueQuote(n, { items: rows.map(r => ({ model: r.model, total: Number(r.price) || 0 })), serialNo: n,
+  // ⭐ v3.58: 견적은 묶음 전체 출고완료 후에만, 일련번호 = 출고완료일(티오더 요청: 태블릿 전달일 기준). 여러 날 나눠 출고면 마지막 날
+  if(!rows.length || rows.some(r => r.status !== 'shipped')) { notify('묶음 전체가 출고 완료된 뒤에 견적서를 발행할 수 있습니다.', 'error'); return; }
+  const ship = rows.map(r => r.shipDate).filter(Boolean).sort().pop();
+  return issueQuote(n, { items: rows.map(r => ({ model: r.model, total: Number(r.price) || 0 })), serialNo: ship ? ship.replace(/-/g, '/') : n,
     name: m => `${m}태블릿 ${works}`, file: `폼즈_외부작업견적서_${String(n).replace(/[\/:*?"<>|\s]+/g, '')}.docx` });
 }
 function srToggleOpen(i) { const b = window._srGroups[i]; window._srOpen[b] = !window._srOpen[b]; renderSpecialReqs(); }
@@ -17961,7 +17964,7 @@ function renderSpecialReqs() {
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
         ${btn(`작업 완료 → 출고대기 (${c.in})`, "'ready','all'", 'btn-primary', !c.in)} ${btn(`출고 완료 (${c.ready})`, "'ship','all'", 'btn-primary', !c.ready)}
         <button class="btn btn-sm" onclick="srToggleOpen(${i})">${open ? '접기' : '시리얼 펼치기'}</button>
-        <button class="btn btn-sm" onclick="srQuote(${i})">🧾 견적서</button>
+        <button class="btn btn-sm" ${c.shipped === rows.length ? '' : 'disabled title="묶음 전체 출고 완료 후 발행"'} onclick="srQuote(${i})">🧾 견적서</button>
         ${btn('삭제', "'del','all'", 'btn-danger')}</div>${body}</div>`;
   }).join('');
 }
