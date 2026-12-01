@@ -17984,15 +17984,42 @@ function srTogAll(i, on) {
   specialReqList.filter(x => x.batch === b).forEach(x => srTog(x.id, on));
   renderSpecialReqs();
 }
+// ⭐ v3.62: 시리얼 붙여넣어 선택 — 부분 출고 때 수십 개를 하나씩 체크하지 않게. 이 묶음의 미출고분만, 기존 선택은 지우고 새로 체크
+async function srPasteSel(i) {
+  const b = window._srGroups[i]; if(b === undefined) return;
+  window._srPasteText = '';
+  const ok = await uiConfirm({ title: '시리얼 붙여넣어 선택', okText: '선택',
+    msg: `엑셀에서 시리얼 열을 복사해 붙여넣으세요. 이 묶음에서 아직 출고 안 된 시리얼만 체크됩니다.
+      <textarea rows="8" oninput="window._srPasteText=this.value" onkeydown="event.stopPropagation()" style="width:100%;margin-top:8px;padding:8px 10px;border:1px solid var(--border2,#d1d5db);border-radius:8px;background:var(--surface,#fff);color:var(--text,#000);font-family:monospace;font-size:13px;"></textarea>` });
+  if(!ok) return;
+  const want = new Set(srParse(window._srPasteText).serials);
+  if(!want.size) { notify('붙여넣은 시리얼이 없습니다.', 'error'); return; }
+  specialReqList.filter(x => x.batch === b).forEach(x => srTog(x.id, false));
+  const rows = specialReqList.filter(x => x.batch === b && x.status !== 'shipped' && want.has(normalizeSerial(x.serial)));
+  rows.forEach(r => srTog(r.id, true));
+  const hit = new Set(rows.map(r => normalizeSerial(r.serial))), miss = [...want].filter(s => !hit.has(s));
+  window._srOpen[b] = true; renderSpecialReqs();
+  if(miss.length) notify(`${rows.length}개 선택. 이 묶음 미출고 목록에 없는 시리얼 ${miss.length}개: ${miss.slice(0, 5).join(', ')}${miss.length > 5 ? ' …' : ''}`, 'error');
+  else notify(`${rows.length}개 선택`);
+}
 // ⭐ v3.43: 외부 작업 요청 묶음별 견적서 — 묶음 전체 대수 × 단가(VAT 포함), AS 견적서 양식 재사용
 function srQuote(i) {
-  const n = window._srGroups[i], rows = specialReqList.filter(x => x.batch === n);
-  const works = [...new Set(rows.map(r => r.work).filter(Boolean))].join('·');
-  // ⭐ v3.58: 견적은 묶음 전체 출고완료 후에만, 일련번호 = 출고완료일(티오더 요청: 태블릿 전달일 기준). 여러 날 나눠 출고면 마지막 날
-  if(!rows.length || rows.some(r => r.status !== 'shipped')) { notify('묶음 전체가 출고 완료된 뒤에 견적서를 발행할 수 있습니다.', 'error'); return; }
-  const ship = rows.map(r => r.shipDate).filter(Boolean).sort().pop();
-  return issueQuote(n, { items: rows.map(r => ({ model: r.model, total: Number(r.price) || 0 })), serialNo: ship ? ship.replace(/-/g, '/') : n,
-    name: m => `${m}태블릿 ${works}`, file: `폼즈_외부작업견적서_${String(n).replace(/[\/:*?"<>|\s]+/g, '')}.docx` });
+  // ⭐ v3.62: 부분 출고 — 출고일별로 그날 출고분만 견적(티오더: 태블릿 전달일 기준). 날짜마다 따로라 같은 대수가 두 번 청구되지 않음. 일련번호 = 그 출고일
+  const n = window._srGroups[i], shipped = specialReqList.filter(x => x.batch === n && x.status === 'shipped');
+  const dayOf = r => r.shipDate || '';
+  const dates = [...new Set(shipped.map(dayOf))].sort();
+  if(!dates.length) { notify('출고 완료된 시리얼이 없습니다.', 'error'); return; }
+  const go = d => {
+    d = String(d).trim();
+    const rows = shipped.filter(r => dayOf(r) === d);
+    if(!rows.length) { notify(`${d} 출고분이 없습니다. 출고일: ${dates.join(', ')}`, 'error'); return; }
+    const works = [...new Set(rows.map(r => r.work).filter(Boolean))].join('·');
+    return issueQuote(`${n} ${d}`, { items: rows.map(r => ({ model: r.model, total: Number(r.price) || 0 })), serialNo: d ? d.replace(/-/g, '/') : n,
+      name: m => `${m}태블릿 ${works}`, file: `폼즈_외부작업견적서_${String(n).replace(/[\/:*?"<>|\s]+/g, '')}_${d.replace(/-/g, '')}.docx` });
+  };
+  if(dates.length === 1) return go(dates[0]);
+  openPromptModal('견적서 출고일', `출고일별로 그날 출고분만 견적서를 만듭니다.\n${dates.map(d => `${d || '(출고일 없음)'}: ${shipped.filter(r => dayOf(r) === d).length}대`).join('\n')}`,
+    'YYYY-MM-DD', go, '견적서 발행', dates[dates.length - 1]);
 }
 function srToggleOpen(i) { const b = window._srGroups[i]; window._srOpen[b] = !window._srOpen[b]; renderSpecialReqs(); }
 function renderSpecialReqs() {
@@ -18018,6 +18045,7 @@ function renderSpecialReqs() {
       const allOn = shown.length && shown.every(r => window._srSel[r.id]);
       body = `<div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
         <label style="font-size:12.5px;"><input type="checkbox" ${allOn ? 'checked' : ''} onchange="srTogAll(${i},this.checked)"> 전체 선택</label>
+        <button class="btn btn-sm" onclick="srPasteSel(${i})">📋 시리얼 붙여넣어 선택</button>
         ${btn('선택 → 출고대기', "'ready','sel'")} ${btn('선택 출고 완료', "'ship','sel'")} ${btn('선택 삭제', "'del','sel'", 'btn-danger')}</div>
         <div class="table-wrap" style="max-height:340px;overflow:auto;margin-top:6px;"><table style="font-size:12.5px;"><thead><tr><th></th><th>시리얼</th><th>상태</th><th>입고일</th><th>출고일</th></tr></thead><tbody>${shown.map(r => {
           const [l, col] = SR_ST[r.status] || [r.status, '#6b7280'];
@@ -18035,7 +18063,7 @@ function renderSpecialReqs() {
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
         ${btn(`작업 완료 → 출고대기 (${c.in})`, "'ready','all'", 'btn-primary', !c.in)} ${btn(`출고 완료 (${c.ready})`, "'ship','all'", 'btn-primary', !c.ready)}
         <button class="btn btn-sm" onclick="srToggleOpen(${i})">${open ? '접기' : '시리얼 펼치기'}</button>
-        <button class="btn btn-sm" ${c.shipped === rows.length ? '' : 'disabled title="묶음 전체 출고 완료 후 발행"'} onclick="srQuote(${i})">🧾 견적서</button>
+        <button class="btn btn-sm" ${c.shipped ? 'title="출고일별로 그날 출고분만 발행"' : 'disabled title="출고 완료 후 발행"'} onclick="srQuote(${i})">🧾 견적서</button>
         ${btn('삭제', "'del','all'", 'btn-danger')}</div>${body}</div>`;
   }).join('');
 }
