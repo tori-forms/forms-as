@@ -17975,6 +17975,7 @@ function srAct(i, kind, scope) {
   const sel = scope === 'sel';
   const pick = st => sel ? _srSelIds(b, st) : _srIds(b, st);
   if(kind === 'ready') srMove(pick('in'), 'ready');
+  else if(kind === 'back') srMove(pick('ready'), 'in');   // ⭐ v3.62a: 실수로 출고대기로 넘긴 것 되돌리기 (출고완료는 안 건드림)
   else if(kind === 'ship') { const ids = pick('ready'); if(ids.length) srShip(ids); }
   else if(kind === 'del') srDelete(sel ? _srSelIds(b) : specialReqList.filter(x => x.batch === b).map(x => x.id), sel ? '선택한 시리얼' : `배치 "${b}"`);
 }
@@ -18046,7 +18047,7 @@ function renderSpecialReqs() {
       body = `<div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
         <label style="font-size:12.5px;"><input type="checkbox" ${allOn ? 'checked' : ''} onchange="srTogAll(${i},this.checked)"> 전체 선택</label>
         <button class="btn btn-sm" onclick="srPasteSel(${i})">📋 시리얼 붙여넣어 선택</button>
-        ${btn('선택 → 출고대기', "'ready','sel'")} ${btn('선택 출고 완료', "'ship','sel'")} ${btn('선택 삭제', "'del','sel'", 'btn-danger')}</div>
+        ${btn('선택 → 출고대기', "'ready','sel'")} ${btn('선택 출고 완료', "'ship','sel'")} ${btn('선택 출고대기 → 작업중 되돌리기', "'back','sel'")} ${btn('선택 삭제', "'del','sel'", 'btn-danger')}</div>
         <div class="table-wrap" style="max-height:340px;overflow:auto;margin-top:6px;"><table style="font-size:12.5px;"><thead><tr><th></th><th>시리얼</th><th>상태</th><th>입고일</th><th>출고일</th></tr></thead><tbody>${shown.map(r => {
           const [l, col] = SR_ST[r.status] || [r.status, '#6b7280'];
           return `<tr><td><input type="checkbox" ${window._srSel[r.id] ? 'checked' : ''} onchange="srTog('${escapeJs(r.id)}',this.checked)"></td><td><b>${escapeHtml(r.serial)}</b></td>
