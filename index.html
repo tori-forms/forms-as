@@ -11547,6 +11547,55 @@ function _grSvg(weeks) {
   </svg>`;
 }
 
+// v3.65: 2026-10월부터 '이달의 엔지니어'(종합점) 대신 이달의 수리왕 1명 + 품질왕 1명 (민규님 2026-12-01).
+//   수리왕 = 그 달 수리 등록 총 건수 최다(품질 조건 없음), 동점이면 불합격률 낮은 사람 → 검수 많은 사람.
+//   품질왕 = 검수 불합격률 최저(검수 10건 이상만), 동점이면 검수 많은 사람. 한 사람이 둘 다 받을 수 있음. 9월까지는 옛 화면 그대로.
+const AWARD_KINGS_FROM = '2026-10';
+function _awardKingsHtml(mv, rows) {
+  const rateKey = r => r.q.ins > 0 ? r.q.fail / r.q.ins * 100 : 999;   // 동점 가르기는 검수 1건 이상이면 실제 불합격률 (10건 기준은 품질왕 자격에만)
+  const byReg = rows.slice().sort((a, b) => b.reg - a.reg || rateKey(a) - rateKey(b) || b.q.ins - a.q.ins);
+  const repKing = byReg[0] && byReg[0].reg > 0 ? byReg[0] : null;
+  const repTie = repKing && byReg[1] && byReg[1].reg === repKing.reg;
+  const qSorted = rows.filter(r => r.rate !== null).sort((a, b) => a.rate - b.rate || b.q.ins - a.q.ins);
+  const qKing = qSorted[0] || null;
+  const qTie = qKing && qSorted[1] && qSorted[1].rate === qKing.rate;
+  const card = (icon, title, who, detail, note) => `<div style="flex:1;min-width:220px;background:rgba(250,204,21,.12);border:1.5px solid #f59e0b;border-radius:10px;padding:12px 16px;">
+      <div style="font-size:11.5px;color:#b45309;font-weight:800;">${icon} ${title}</div>
+      <div style="font-size:20px;font-weight:900;margin-top:2px;">${who ? escapeHtml(who.n) : '<span style="font-size:13px;color:var(--text3);font-weight:400;">해당자 없음</span>'}</div>
+      ${who ? `<div style="font-size:12px;color:var(--text2);margin-top:2px;">${detail}</div>` : ''}
+      ${note ? `<div style="font-size:10.5px;color:var(--text3);margin-top:3px;">${note}</div>` : ''}
+    </div>`;
+  const parts = ['p1', 'p2'].map(pk => {
+    const m = rows.filter(r => (partMap[r.n] || '') === pk);
+    if(!m.length) return null;
+    const reg = m.reduce((s, r) => s + r.reg, 0), ins = m.reduce((s, r) => s + r.q.ins, 0), fail = m.reduce((s, r) => s + r.q.fail, 0);
+    return { pk, cnt: m.length, reg, rate: ins >= 10 ? fail / ins * 100 : null };
+  }).filter(Boolean);
+  const partHtml = parts.length === 2 ? `<div style="display:flex;gap:10px;flex-wrap:wrap;padding:0 16px 12px;">${parts.map(p => { const c = PART_COLORS[p.pk] || {}; return `
+      <div style="flex:1;min-width:200px;border:1.5px solid var(--border);border-radius:10px;padding:10px 14px;">
+        <div style="display:flex;align-items:center;gap:8px;"><span style="font-size:12px;font-weight:900;color:${c.text};">${PART_LABELS[p.pk]}</span><span style="font-size:10.5px;color:var(--text3);">${p.cnt}명</span></div>
+        <div style="font-size:12px;color:var(--text2);margin-top:4px;">수리 등록 <b style="font-size:16px;color:var(--text);">${fmt(p.reg)}</b>건, 불합격률 ${p.rate === null ? '표본 부족' : p.rate.toFixed(1) + '%'}</div>
+      </div>`; }).join('')}</div>` : '';
+  const nameCell = r => `${escapeHtml(r.n)} ${tierBadge(tierMap[r.n] || '')}${(partMap[r.n] === 'p1' || partMap[r.n] === 'p2') ? ' ' + partBadge(partMap[r.n]) : ''}${mentoringMap[r.n] ? ' <span style="font-size:10px;color:#7c3aed;">🎓</span>' : ''}${r === repKing ? ' <span title="이달의 수리왕">🔧</span>' : ''}${r === qKing ? ' <span title="이달의 품질왕">💎</span>' : ''}${r.actCnt ? ` <span style="font-size:10px;font-weight:700;color:#d97706;background:#fff7ed;padding:1px 6px;border-radius:99px;" title="파트장 대행 ${r.actCnt}일 (참고 표기)">👑 대행 ${r.actCnt}일</span>` : ''}${r.vacCnt ? ` <span style="font-size:10px;font-weight:700;color:#0369a1;background:#e0f2fe;padding:1px 6px;border-radius:99px;" title="이 달 휴가 ${r.vacCnt}일 (참고 표기, 보정 없음)">🏖 휴가 ${r.vacCnt}일</span>` : ''}`;
+  return `<div class="card" style="padding:0;margin-bottom:14px;">
+    <div style="padding:12px 16px;font-size:13px;font-weight:700;border-bottom:1px solid var(--border);">🏆 이달의 수리왕과 품질왕 <span style="font-size:11px;color:var(--text3);font-weight:400;">${mv}, 포상 참고용 (기준과 원자료 전부 공개)</span></div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;padding:12px 16px;">
+      ${card('🔧', '이달의 수리왕 (수리 등록 최다)', repKing, repKing ? `수리 등록 ${fmt(repKing.reg)}건` : '', repTie ? '같은 건수가 있어 불합격률이 낮은 사람으로 정함' : '')}
+      ${card('💎', '이달의 품질왕 (불합격률 최저)', qKing, qKing ? `불합격률 ${qKing.rate.toFixed(1)}% (검수 ${fmt(qKing.q.ins)}건)` : '', qTie ? '같은 불합격률이 있어 검수 건수가 많은 사람으로 정함' : '')}
+    </div>
+    ${partHtml}
+    <div class="table-wrap"><table>
+      <thead><tr><th>순위</th><th>엔지니어</th><th style="text-align:right">수리 등록</th><th style="text-align:right">교품 처리</th><th style="text-align:right">검수 불합격률</th></tr></thead>
+      <tbody>${byReg.map((r, i) => `<tr style="${r === repKing ? 'background:rgba(250,204,21,.08);' : ''}">
+        <td style="font-weight:800;">${1 + byReg.filter(x => x.reg > r.reg).length}위</td>
+        <td style="font-weight:700;">${nameCell(r)}</td>
+        <td style="text-align:right;font-weight:700;">${fmt(r.reg)}건</td>
+        <td style="text-align:right;color:var(--text2);">${fmt(r.exc)}건</td>
+        <td style="text-align:right;">${r.rate !== null ? `${r.rate.toFixed(1)}% <span style="font-size:10px;color:var(--text3);">(${fmt(r.q.ins)}건)</span>` : `<span style="color:var(--text3);font-size:11px;">표본 부족 (${fmt(r.q.ins)}건)</span>`}</td>
+      </tr>`).join('')}</tbody></table></div>
+    <div style="padding:10px 16px;font-size:10.5px;color:var(--text3);border-top:1px solid var(--border);line-height:1.6;">순위는 수리 등록 건수 순. 수리왕 = 그 달 수리 등록 건수가 가장 많은 사람(같으면 불합격률이 낮은 사람, 그다음 검수 건수가 많은 사람). 품질왕 = 검수 불합격률이 가장 낮은 사람(검수 10건 이상만, 같으면 검수 건수가 많은 사람). 한 사람이 둘 다 받을 수 있음. 휴가와 대행일은 참고 표기만. 교품 처리는 참고 표기. 2026년 10월부터 이 방식(9월까지는 종합점 방식).</div>
+  </div>`;
+}
 /* ⭐ v2.81: 이 달의 엔지니어 (포상 참고) — 수리 등록·실제 출고·품질을 투명한 공식으로 종합해
    종합 순위를 표시 (v3.59부터 포상은 종합 1등 1명만). 공식과 원자료를 전부 함께 보여줘 시비 없이 쓸 수 있게. */
 // v3.64a: 2026-10월부터 종합점에서 출고 제외 — 검수자가 특정인 건만 빨리 검사하면 출고가 몰릴 수 있어서 (민규님 2026-12-01). 11월까지는 옛 공식 그대로
@@ -11592,6 +11641,7 @@ function _finAwardsHtml(mv, team, _ovOf, agg, cntBy) {
     r.regRate = r.reg / r.effDays;
     r.shipRate = r.ship / r.effDays;
   });
+  if(mv >= AWARD_KINGS_FROM) return _awardKingsHtml(mv, rows);   // v3.65: 10월부터 수리왕과 품질왕
   const maxRegRate = Math.max(0.0001, ...rows.map(r => r.regRate));
   const maxShipRate = Math.max(0, ...rows.map(r => r.shipRate));
   // 품질점: 불합격률 1%당 −5점 (0~100). 표본 부족(검수<10건)은 팀 평균 품질점으로 중립 처리.
@@ -15274,7 +15324,7 @@ function _myQualitySection(name) {
           ${weak ? `<div style="margin-top:2px;">${weak}</div>` : ''}
         </div>
       </div>
-      <div style="padding:8px 18px;border-top:1px solid var(--border);font-size:10.5px;color:var(--text3);">🟢 5% 미만 양호 · 🟡 5~10% 주의 · 🔴 10% 이상 위험 — 품질 대시보드·초과건 수당 게이트(5% 이하)와 같은 기준이에요. 검수(QC) 판정 기준이라 재작업으로 만회한 건도 집계에는 남아요 — 처음부터 한 번에 통과가 최고예요. (이달의 엔지니어 품질점은 이 불합격률을 100−율×5로 환산)</div>
+      <div style="padding:8px 18px;border-top:1px solid var(--border);font-size:10.5px;color:var(--text3);">🟢 5% 미만 양호 · 🟡 5~10% 주의 · 🔴 10% 이상 위험 — 품질 대시보드·초과건 수당 게이트(5% 이하)와 같은 기준이에요. 검수(QC) 판정 기준이라 재작업으로 만회한 건도 집계에는 남아요 — 처음부터 한 번에 통과가 최고예요. (이달의 품질왕은 이 불합격률이 가장 낮은 사람, 검수 10건 이상)</div>
     </div>`;
   } catch(e) { return ''; }
 }
@@ -20483,7 +20533,7 @@ async function toggleVacationDay(name, dayStr, type) {
       msg: `${_confChip(`${escapeHtml(name)} · ${day}`)}
         <div>${effect}</div>
         ${past ? '<div style="margin-top:6px;color:#d97706;font-size:12px;">↩ 지난 날짜 소급 등록 — 그 날 미달로 잡혔던 것도 함께 정리됩니다.</div>' : ''}
-        <div style="margin-top:6px;color:var(--text3,#9ca3af);font-size:11.5px;">이달의 엔지니어 점수에는 보정이 없어요.</div>`,
+        <div style="margin-top:6px;color:var(--text3,#9ca3af);font-size:11.5px;">이달의 수리왕과 품질왕에는 보정이 없어요.</div>`,
       okText: `${label} 등록`,
     });
     if(!okd) return;
@@ -20542,7 +20592,7 @@ function _myVacCardHtml() {
     }).join(' ');
     return `<div class="card" style="margin-bottom:20px;">
       <div class="card-title" style="margin-bottom:6px;">🏖 내 휴가 등록</div>
-      <div style="font-size:11.5px;color:var(--text3);margin-bottom:10px;line-height:1.6;">휴가 가는 날을 직접 등록하세요 — <b>연차</b>는 그 날 수리 목표 면제, <b>반차</b>는 목표 절반이라 <b>미달로 잡히지 않습니다</b>. 단, 이달의 엔지니어·성장분석 실적 집계에는 보정이 없어요 (쉰 만큼 실적이 적게 잡히는 건 그대로). 지난 날짜 소급 등록도 돼요.</div>
+      <div style="font-size:11.5px;color:var(--text3);margin-bottom:10px;line-height:1.6;">휴가 가는 날을 직접 등록하세요 — <b>연차</b>는 그 날 수리 목표 면제, <b>반차</b>는 목표 절반이라 <b>미달로 잡히지 않습니다</b>. 단, 이달의 수리왕과 성장분석 실적 집계에는 보정이 없어요 (쉰 만큼 실적이 적게 잡히는 건 그대로). 지난 날짜 소급 등록도 돼요.</div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
         <input type="date" id="my-vac-date" value="${today}" onclick="try{this.showPicker()}catch(e){}" style="height:36px;padding:0 10px;border:1px solid var(--border2);border-radius:var(--radius-sm);background:var(--surface);color:var(--text);">
         <select id="my-vac-type" style="height:36px;width:96px;">
