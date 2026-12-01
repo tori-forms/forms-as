@@ -2737,7 +2737,7 @@ function getKpiTargetCount() {
 // - T1: t1DailyTarget (관리자 설정)
 // - T2~T4: 월 KPI 기반 (공통)
 // - 비활동/MASTER: 0
-function getPersonalDailyTarget(name, asOf) {
+function getPersonalDailyTarget(name, asOf, opt) {
   if(name === MASTER_NAME) return 0;
   if(!isActiveWorker(name)) return 0; // 비활동 제외
   if(mentoringMap[name]) return 0;    // 교육 중 → 목표 면제
@@ -2750,7 +2750,8 @@ function getPersonalDailyTarget(name, asOf) {
   // ⭐ v2.95 → v3.16: 개인 휴가일 → 종류(연차·반차·반반차) 불문 그 날 목표 면제 (마스터 지시 —
   //   반나절이라도 자리를 비우면 정상 목표를 칠 수 없으므로 미달로 잡지 않는다. 미달·일일 현황 합계 자동 반영)
   const _vt = vacationDayType(name, refStr);
-  if(_vt) return 0;
+  // v3.62c: 초과건 수당만 반차·반반차 날도 평소 목표로 셈(opt.partVacNormal) — 미달 면제는 그대로
+  if(_vt && !(opt && opt.partVacNormal && _vt !== 'full')) return 0;
   // 개별 입력값 우선 (양수일 때)
   const manual = workerDailyTargets[name];
   if(manual !== undefined && manual !== null && manual > 0) return Math.ceil(manual);
@@ -12375,7 +12376,7 @@ function _finOverBonusData() {
   const byWorker = {};   // ⭐ v3.00a: {'YYYY-MM': {이름: 초과건수}} — 엔지니어별 정산 표용
   Object.values(byDay).forEach(r => {
     let tgt = 0;
-    try { tgt = getPersonalDailyTarget(r.n, new Date(r.ds + 'T09:00:00')) || 0; } catch(e) {}
+    try { tgt = getPersonalDailyTarget(r.n, new Date(r.ds + 'T09:00:00'), { partVacNormal: true }) || 0; } catch(e) {}   // v3.62c: 반차 날도 13번째부터 초과 (민규님 결정 2026-12-01)
     if(tgt <= 0) return;   // 목표 면제일(연차 등)은 초과 집계에서 제외
     const over = Math.max(0, r.c - tgt);
     if(over > 0) {
@@ -12434,7 +12435,7 @@ function _fobPayoutHtml(byWorker, months, amt) {
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
       <span style="font-size:12.5px;font-weight:800;">👤 엔지니어별 정산</span>
       <select onchange="_fobMonSet(this.value)" style="height:28px;font-size:12px;">${sel}</select>
-      <span style="font-size:11px;color:var(--text3);">그 날 본인 목표(휴가·대행 반영)를 넘긴 건수의 합 · 품질 게이트는 그 달 불합격률 5% 이하</span>
+      <span style="font-size:11px;color:var(--text3);">그 날 본인 목표를 넘긴 건수의 합(연차·대행일 제외, 반차·반반차 날도 평소 목표로 셈) · 품질 게이트는 그 달 불합격률 5% 이하</span>
     </div>
     <div class="table-wrap"><table style="font-size:12px;">
       <thead><tr><th>엔지니어</th><th style="text-align:right">초과 건수</th><th style="text-align:right">불합격률</th><th style="text-align:center">게이트</th><th style="text-align:right">지급액 (건당 ${fmt(amt)}원)</th></tr></thead>
