@@ -3622,7 +3622,7 @@ function getRangeEntries() {
   const from   = document.getElementById('date-from').value;
   const to     = document.getElementById('date-to').value;
   return entries.filter(e => {
-    const ds = String(e.date).slice(0,10);
+    const ds = toLocalDay(e.date);
     if(from && ds < from) return false;
     if(to   && ds > to)   return false;
     if(typeof _pfOn === 'function' && !_pfOn(e.worker)) return false;   // ⭐ v3.07: 파트 필터 (전체 기록)
@@ -10946,7 +10946,7 @@ function scanExcFix() {
   if(!list.length) { st.textContent = '복구 대상 없음 ✅'; box.innerHTML = ''; runBtn.style.display = 'none'; return; }
   st.textContent = `대상 ${list.length}건`;
   runBtn.style.display = '';
-  box.innerHTML = list.map(v => `<div>${escapeHtml(String(v.x.serial))} · ${escapeHtml(String(v.x.model||''))} · ${String(v.x.date).slice(0,10)} — ${fmt(v.cur)}원 → <b style="color:var(--accent);">${fmt(v.expected)}원</b></div>`).join('');
+  box.innerHTML = list.map(v => `<div>${escapeHtml(String(v.x.serial))} · ${escapeHtml(String(v.x.model||''))} · ${toLocalDay(v.x.date)} — ${fmt(v.cur)}원 → <b style="color:var(--accent);">${fmt(v.expected)}원</b></div>`).join('');
 }
 async function runExcFix() {
   if(!isFullAdmin()) { notify('마스터만 실행할 수 있습니다.', 'error'); return; }
@@ -11345,7 +11345,7 @@ function _grAggregates() {
       tps.forEach(tp => { defBy[w][tp] = (defBy[w][tp] || 0) + 1; });
     }
     // 월별 검수 품질 (우수 엔지니어 평가용) — 수리건 단위 dedupe
-    const mk2 = String(i.inspectedAt || '').slice(0, 7);
+    const mk2 = toLocalDay(i.inspectedAt).slice(0, 7);
     if(mk2.length === 7) {
       const mkey = w + '|' + mk2;
       if(!qMonth[mkey]) qMonth[mkey] = {};
@@ -11375,7 +11375,7 @@ function _grAggregates() {
   const excBy = {};
   try {
     (typeof exchangeList !== 'undefined' ? exchangeList : (exchange || [])).forEach(x => {
-      const mk = String(x.date || '').slice(0, 7);
+      const mk = toLocalDay(x.date).slice(0, 7);
       if(mk.length !== 7) return;
       const w = String(x.worker || '').split('::')[0];
       excBy[w + '|' + mk] = (excBy[w + '|' + mk] || 0) + 1;
@@ -11701,7 +11701,7 @@ function _finGrowthHtml(team, _ovOf) {
       const end = new Date(now.getFullYear(), now.getMonth(), 1);
       while(d <= end && monKeys.length < 36) { monKeys.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`); d = new Date(d.getFullYear(), d.getMonth() + 1, 1); } }
     const mstat = monKeys.map(m => {
-      const mine = (entries || []).filter(e => String(e.worker || '').split('::')[0] === n && String(e.date).startsWith(m));
+      const mine = (entries || []).filter(e => String(e.worker || '').split('::')[0] === n && toLocalDay(e.date).startsWith(m));
       return { m, cnt: mine.length, ship: agg.ship(n, m), exc: agg.exc(n, m), rev: mine.reduce((s, e) => s + (Number(e.total) || 0), 0) };
     });
     const defs = agg.defects(n);
@@ -11801,7 +11801,7 @@ async function renderFinance() {
   // ⭐ v2.84b: 매출 = '이 달 출고(청구)' 기준 — 전체 기록의 출고 공임비와 완전히 같은 계산식.
   //   (기존엔 '이 달 등록' 기준이라 두 화면 숫자가 어긋났음. 청구는 출고 시점에 확정되므로 출고가 진실)
   try { if(!_shipHistoryLoaded && typeof loadShipHistory === 'function') await Promise.race([loadShipHistory(), new Promise(r => setTimeout(r, 4000))]); } catch(e) {}
-  const monthEntries = (entries || []).filter(e => String(e.date).startsWith(mv));   // (참고용 — 등록 페이스)
+  const monthEntries = (entries || []).filter(e => toLocalDay(e.date).startsWith(mv));   // (참고용 — 등록 페이스)
   const monthShipFin = (shipHistory || []).filter(h => shipDateKey(h.shipDate).startsWith(mv));
   const revBy = {}, cntBy = {};
   let totalRev = 0;
@@ -13436,7 +13436,7 @@ function renderT2N() {
     const f = _t2nIsFault(e.note);
     if(r === 'O') cO++; else if(r === 'X') cX++; else cU++;
     if(f) cF++;
-    const mk = String(e.date || '').slice(0, 7);
+    const mk = toLocalDay(e.date).slice(0, 7);
     if(mk) { byMonth[mk] = byMonth[mk] || { n: 0, o: 0, x: 0, f: 0 }; byMonth[mk].n++; if(r === 'O') byMonth[mk].o++; if(r === 'X') byMonth[mk].x++; if(f) byMonth[mk].f++; }
     if(mk === nowKey) thisM++;
   });
@@ -13502,7 +13502,7 @@ function renderT2N() {
         try { st = statusBadgeHtml(e); } catch(err) { st = escapeHtml(String(e.status || '')); }
         return `<tr style="border-bottom:1px solid var(--border);">
           <td style="padding:6px 8px;font-family:monospace;font-size:12px;">${escapeHtml(e.serial || '')}</td>
-          <td style="padding:6px 8px;white-space:nowrap;">${String(e.date || '').slice(0, 10)}</td>
+          <td style="padding:6px 8px;white-space:nowrap;">${toLocalDay(e.date)}</td>
           <td style="padding:6px 8px;white-space:nowrap;">${escapeHtml(String(e.worker || '').split('::')[0])}</td>
           <td style="padding:6px 8px;text-align:center;white-space:nowrap;">${badge}${fb}</td>
           <td style="padding:6px 8px;max-width:240px;color:${r.repro === 'O' ? '#ef4444' : 'var(--text3)'};">${escapeHtml(r.symptom || '-')}</td>
@@ -15424,7 +15424,7 @@ function _awardsCardForMyDash() {
     const _ov = n => (tierMap[n] === LEAD_TIER() || (roleMap[n] || 'engineer') === 'inspector') ? 'indirect' : 'direct';
     const cntBy = {};
     (entries || []).forEach(e => {
-      if(!String(e.date).startsWith(mv)) return;
+      if(!toLocalDay(e.date).startsWith(mv)) return;
       const w = String(e.worker || '').split('::')[0];
       cntBy[w] = (cntBy[w] || 0) + 1;
     });
@@ -15563,8 +15563,8 @@ async function renderMyDash() {
   const monthKey = `${now.getFullYear()}-${pad(now.getMonth()+1)}`;
 
   const myEntries = (entries||[]).filter(e => e.worker === currentUser);
-  const todayEntries = myEntries.filter(e => String(e.date) === todayKey);
-  const monthEntries = myEntries.filter(e => String(e.date).startsWith(monthKey));
+  const todayEntries = myEntries.filter(e => toLocalDay(e.date) === todayKey);
+  const monthEntries = myEntries.filter(e => toLocalDay(e.date).startsWith(monthKey));
 
   // ⭐ v2.25: 월 KPI 달성률은 "출고 기준"으로 계산
   // 본인이 작업했고, 이번 달에 실제로 출고 완료된 시리얼 수
@@ -15649,7 +15649,7 @@ async function renderMyDash() {
   const GAP_MAX = 90; // 분
   const byDay = {};
   myEntries.forEach(e => {
-    const d = String(e.date).slice(0,10);
+    const d = toLocalDay(e.date);
     const t = new Date(e.date);
     if(isNaN(t)) return;
     (byDay[d] = byDay[d] || []).push(t.getTime());
@@ -18484,8 +18484,8 @@ function openHistDropdown(type, thEl) {
     const from = document.getElementById('date-from')?.value || '';
     const to = document.getElementById('date-to')?.value || '';
     let filtered = entries;
-    if(from) filtered = filtered.filter(e => String(e.date) >= from);
-    if(to) filtered = filtered.filter(e => String(e.date) <= to);
+    if(from) filtered = filtered.filter(e => toLocalDay(e.date) >= from);
+    if(to) filtered = filtered.filter(e => toLocalDay(e.date) <= to);
     const workersWithEntries = [...new Set(filtered.map(e => e.worker).filter(Boolean))].sort();
     const vals = ['', ...workersWithEntries];
     dd.innerHTML = vals.map(v=>`
@@ -18499,8 +18499,8 @@ function openHistDropdown(type, thEl) {
     const from = document.getElementById('date-from')?.value || '';
     const to = document.getElementById('date-to')?.value || '';
     let filtered = entries;
-    if(from) filtered = filtered.filter(e => String(e.date) >= from);
-    if(to) filtered = filtered.filter(e => String(e.date) <= to);
+    if(from) filtered = filtered.filter(e => toLocalDay(e.date) >= from);
+    if(to) filtered = filtered.filter(e => toLocalDay(e.date) <= to);
     const vals = ['', ...[...new Set(filtered.map(e=>e.model||'').filter(Boolean))].sort()];
     dd.innerHTML = vals.map(v=>`
       <div class="hist-dd-item ${histFilter.model===v?'hist-dd-active':''}" onclick="applyHistFilter('model','${v}')"
@@ -18793,7 +18793,7 @@ async function renderHistory() {
   if(!rangeList.length){ el.innerHTML='<div class="empty"><div class="empty-icon">📂</div>해당 기간에 수리 내역이 없습니다.</div>'; return; }
 
   const groups = {};
-  rangeList.forEach(e=>{ const d=String(e.date).slice(0,10); if(!groups[d])groups[d]=[]; groups[d].push(e); });
+  rangeList.forEach(e=>{ const d=toLocalDay(e.date); if(!groups[d])groups[d]=[]; groups[d].push(e); });
   const dates = Object.keys(groups).sort((a,b)=>b.localeCompare(a));
 
   let h = '';
@@ -19152,7 +19152,7 @@ async function renderReport() {
   const [y, m] = monthVal.split('-').map(Number);
   const monthKPI = kpiMap[monthVal] || 0;
   // ⭐ v3.03: 파트 필터 — 선택 시 그 파트 엔지니어 기준으로 집계 (월 KPI 목표는 전체 기준 유지)
-  const monthEntries = entries.filter(e => String(e.date).startsWith(monthVal)).filter(e => _pfOn(e.worker));
+  const monthEntries = entries.filter(e => toLocalDay(e.date).startsWith(monthVal)).filter(e => _pfOn(e.worker));
   const activeWorkers = workers.filter(isRepairEngineer).filter(_pfOn);
   const kpiTargetCount = getKpiTargetCount();
   const wd = monthKPI ? await getWorkdays(y, m) : 0;
@@ -19493,7 +19493,7 @@ function exportReportCSV() {
   if(!monthVal){ notify('년월을 선택하세요.','error'); return; }
   const [y, m] = monthVal.split('-').map(Number);
   const monthKPI = kpiMap[monthVal] || 0;
-  const monthEntries = entries.filter(e => String(e.date).startsWith(monthVal));
+  const monthEntries = entries.filter(e => toLocalDay(e.date).startsWith(monthVal));
   const activeWorkers = workers.filter(isRepairEngineer);
   const totalDone = monthEntries.length;
   const totalRev = monthEntries.reduce((s,e)=>s+Number(e.total),0);
@@ -20032,7 +20032,7 @@ function renderWorkers() {
   }
 
   el.innerHTML = permNotice + visibleWorkers.map((w, _wi)=>{
-    const ct = entries.filter(e=>e.worker===w&&String(e.date).startsWith(ts)).length;
+    const ct = entries.filter(e=>e.worker===w&&toLocalDay(e.date).startsWith(ts)).length;
     const ca = entries.filter(e=>e.worker===w).length;
     const tier = tierMap[w] || '';
     const part = partMap[w] || '';
@@ -20760,7 +20760,7 @@ function exportCSV(mode) {
     const ws = parseWorks(e.works);
     const _realParts = e.parts ? Object.entries(e.parts).filter(([n,q])=>Number(q)>0 && !isQualityFlagKey(n)) : [];
     const partsStr = (_realParts.length ? _realParts.map(([n,q])=>`${n}×${q}`).join(' / ') : '-') + qualityFlagBadges(e.parts);
-    return `${i+1},${String(e.date).slice(0,10)},${e.worker},${e.model||'-'},${e.serial},"${ws.map(k=>WORKS[k]?.label||k).join(' / ')}","${partsStr}",${e.total},"${e.note||''}",${fmtDT(e.date)}`;
+    return `${i+1},${toLocalDay(e.date)},${e.worker},${e.model||'-'},${e.serial},"${ws.map(k=>WORKS[k]?.label||k).join(' / ')}","${partsStr}",${e.total},"${e.note||''}",${fmtDT(e.date)}`;
   });
   const totalRev = rows.reduce((s,e)=>s+Number(e.total),0);
   const summary = `,,,,합계,${totalRev},,`;
@@ -20974,7 +20974,7 @@ function renderStockHistory() {
   rows.forEach(l => {
     if(!/실사/.test(String(l.note || ''))) return;
     const xy = _axy(l.note); if(!xy) return;
-    const d = String(l.date).slice(0, 10);
+    const d = toLocalDay(l.date);
     (_audits[d] = _audits[d] || []).push({ part: l.partName || '-', from: xy.from, to: xy.to, worker: l.worker || '' });
   });
   const _auditDays = Object.keys(_audits).sort().reverse().slice(0, 12);
@@ -21458,7 +21458,7 @@ function calcPartsUsage(allEntries, fromDate, toDate) {
   // 기간 필터 (toDate 포함)
   const filtered = allEntries.filter(e => {
     if(!e.date) return false;
-    const d = String(e.date).slice(0,10);
+    const d = toLocalDay(e.date);
     if(fromDate && d < fromDate) return false;
     if(toDate && d > toDate) return false;
     return true;
@@ -21761,7 +21761,7 @@ function renderPartsUsage() {
   // 이번 달 1일
   const monthStart = `${today.getFullYear()}-${_pad(today.getMonth()+1)}-01`;
   // 누적: 전체
-  const allDates = allEntries.map(e => String(e.date||'').slice(0,10)).filter(Boolean).sort();
+  const allDates = allEntries.map(e => toLocalDay(e.date)).filter(Boolean).sort();
   const earliestDate = allDates[0] || todayStr;
 
   // 사용자 입력 기간 (input-from / input-to)
@@ -22549,7 +22549,7 @@ function exportReconCSV() {
   const rows = [['부품명','기준일','기준수량','현재장부','순차감','수리건','1건기준수량','과차감의심','기대실물','과차감 시리얼']];
   (stock||[]).forEach(p => {
     const r = (window._reconCache||{})[p.id] || _reconPartData(p);
-    rows.push([p.name, r.base?String(r.base.date).slice(0,10):'', r.base&&r.base.qty!==null?r.base.qty:'', p.qty,
+    rows.push([p.name, r.base?toLocalDay(r.base.date):'', r.base&&r.base.qty!==null?r.base.qty:'', p.qty,
       r.sysOut!==null?r.sysOut:'', r.repairs, r.baseQty||1, r.over, r.expected,
       (r.overList||[]).map(o=>`${o.serial}x${o.net}`).join(' ')]);
   });
@@ -22643,9 +22643,9 @@ function _usageTrendHtml() {
   const byPart = {};
   (stockLog||[]).forEach(l => {
     if(l.type!=='out') return;
-    const day = String(l.date).slice(0,10);
+    const day = toLocalDay(l.date);
     if(day < STOCK_STATS_START) return;        // ⭐ 6/30 이전 제외
-    const key = String(l.date).slice(0,7);  // YYYY-MM
+    const key = toLocalDay(l.date).slice(0, 7);  // YYYY-MM
     if(!months.find(m=>m.key===key)) return;
     if(!byPart[l.partName]) byPart[l.partName] = {};
     byPart[l.partName][key] = (byPart[l.partName][key]||0) + Number(l.qty||0);
