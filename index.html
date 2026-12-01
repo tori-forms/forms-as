@@ -11549,8 +11549,8 @@ function _grSvg(weeks) {
 
 /* ⭐ v2.81: 이 달의 엔지니어 (포상 참고) — 수리 등록·실제 출고·품질을 투명한 공식으로 종합해
    종합 순위를 표시 (v3.59부터 포상은 종합 1등 1명만). 공식과 원자료를 전부 함께 보여줘 시비 없이 쓸 수 있게. */
-// v3.64: 2026-12월부터 종합점에서 출고 제외 — 검수자가 특정인 건만 빨리 검사하면 출고가 몰릴 수 있어서 (민규님 2026-12-01). 11월까지는 옛 공식 그대로
-const AWARD_NOSHIP_FROM = '2026-12';
+// v3.64a: 2026-10월부터 종합점에서 출고 제외 — 검수자가 특정인 건만 빨리 검사하면 출고가 몰릴 수 있어서 (민규님 2026-12-01). 11월까지는 옛 공식 그대로
+const AWARD_NOSHIP_FROM = '2026-10';
 function _finAwardsHtml(mv, team, _ovOf, agg, cntBy) {
   // ⭐ v2.85d: 출고 이력이 아직 없으면(내 대시보드 진입 등) 백그라운드 로드 — 도착 시 자동 재렌더
   try { if(typeof _shipHistoryLoaded !== 'undefined' && !_shipHistoryLoaded) loadShipHistory(); } catch(e) {}
@@ -11681,7 +11681,7 @@ function _finAwardsHtml(mv, team, _ovOf, agg, cntBy) {
             : '<span style="color:var(--text3);">—</span>')}</td>
         <td style="text-align:right;font-weight:800;color:${i === 0 ? '#d97706' : 'var(--text)'};">${r.total.toFixed(1)}</td>
       </tr>`).join('')}</tbody></table></div>
-    <div style="padding:10px 16px;font-size:10.5px;color:var(--text3);border-top:1px solid var(--border);line-height:1.6;">${noShip ? '종합점 = 수리 등록 65% + 품질 35% (2026년 12월부터 출고 제외 — 검수 순서에 따라 출고가 한쪽으로 몰릴 수 있어서)' : '종합점 = 실제 출고 40%(매출 기준) + 수리 등록 25% + 품질 35%' + (maxShip > 0 ? '' : (typeof _shipHistoryLoaded !== 'undefined' && !_shipHistoryLoaded ? ' (⏳ 출고 이력을 아직 못 불러왔어요 — 불러오면 자동 반영, 임시로 등록 65% + 품질 35%)' : ' (이 달 출고 데이터 없음 → 등록 65% + 품질 35%)'))} · ${noShip ? '등록은' : '등록·출고는'} 가용 영업일(파트장 대행일만 제외 — 입사 시기는 참작 없음) 일평균의 팀 최고 대비 %, 품질점 = 100 − 불합격률×5 · *표본 부족(검수 10건 미만)은 팀 평균 품질점으로 중립 처리 · <b>초과 가산</b> = 본인 일일 목표(신입은 적응 스케줄 목표)를 넘긴 일평균 1건당 +6점, 최대 +20점 — 불합격률 5% 이하(표본 부족은 중립 통과)만 적용: 목표만 채우면 0점, 더 치는 만큼 순위가 올라갑니다 · 교품 처리는 참고 표기(점수 미반영)</div>
+    <div style="padding:10px 16px;font-size:10.5px;color:var(--text3);border-top:1px solid var(--border);line-height:1.6;">${noShip ? '종합점 = 수리 등록 65% + 품질 35% (2026년 10월부터 출고 제외 — 검수 순서에 따라 출고가 한쪽으로 몰릴 수 있어서)' : '종합점 = 실제 출고 40%(매출 기준) + 수리 등록 25% + 품질 35%' + (maxShip > 0 ? '' : (typeof _shipHistoryLoaded !== 'undefined' && !_shipHistoryLoaded ? ' (⏳ 출고 이력을 아직 못 불러왔어요 — 불러오면 자동 반영, 임시로 등록 65% + 품질 35%)' : ' (이 달 출고 데이터 없음 → 등록 65% + 품질 35%)'))} · ${noShip ? '등록은' : '등록·출고는'} 가용 영업일(파트장 대행일만 제외 — 입사 시기는 참작 없음) 일평균의 팀 최고 대비 %, 품질점 = 100 − 불합격률×5 · *표본 부족(검수 10건 미만)은 팀 평균 품질점으로 중립 처리 · <b>초과 가산</b> = 본인 일일 목표(신입은 적응 스케줄 목표)를 넘긴 일평균 1건당 +6점, 최대 +20점 — 불합격률 5% 이하(표본 부족은 중립 통과)만 적용: 목표만 채우면 0점, 더 치는 만큼 순위가 올라갑니다 · 교품 처리는 참고 표기(점수 미반영)</div>
   </div>`;
 }
 
