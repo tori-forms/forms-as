@@ -11555,10 +11555,14 @@ function _awardKingsHtml(mv, rows) {
   const rateKey = r => r.q.ins > 0 ? r.q.fail / r.q.ins * 100 : 999;   // 동점 가르기는 검수 1건 이상이면 실제 불합격률 (10건 기준은 품질왕 자격에만)
   const byReg = rows.slice().sort((a, b) => b.reg - a.reg || rateKey(a) - rateKey(b) || b.q.ins - a.q.ins);
   const repKing = byReg[0] && byReg[0].reg > 0 ? byReg[0] : null;
-  const repTie = repKing && byReg[1] && byReg[1].reg === repKing.reg;
+  const rep2 = repKing && byReg[1] && byReg[1].reg === repKing.reg ? byReg[1] : null;
+  const repTie = !rep2 ? '' : rateKey(rep2) !== rateKey(repKing) ? '같은 건수가 있어 불합격률이 낮은 사람으로 정함' : rep2.q.ins !== repKing.q.ins ? '같은 건수와 불합격률이 있어 검수 건수가 많은 사람으로 정함' : `${byReg.filter(x => x !== repKing && x.reg === repKing.reg && rateKey(x) === rateKey(repKing) && x.q.ins === repKing.q.ins).map(x => escapeHtml(x.n) + '님').join(', ')}과 완전히 같음 (공동 수리왕으로 볼 수 있음)`;
   const qSorted = rows.filter(r => r.rate !== null).sort((a, b) => a.rate - b.rate || b.q.ins - a.q.ins);
   const qKing = qSorted[0] || null;
-  const qTie = qKing && qSorted[1] && qSorted[1].rate === qKing.rate;
+  const q2 = qKing && qSorted[1] && qSorted[1].rate === qKing.rate ? qSorted[1] : null;
+  const qTie = !q2 ? '' : q2.q.ins !== qKing.q.ins ? '같은 불합격률이 있어 검수 건수가 많은 사람으로 정함' : `${qSorted.filter(x => x !== qKing && x.rate === qKing.rate && x.q.ins === qKing.q.ins).map(x => escapeHtml(x.n) + '님').join(', ')}과 완전히 같음 (공동 품질왕으로 볼 수 있음)`;
+  const _now = new Date(), live = mv === `${_now.getFullYear()}-${String(_now.getMonth() + 1).padStart(2, '0')}`;
+  const liveNote = live ? '이번 달은 진행 중이라 월말에 확정돼요' : '';
   const card = (icon, title, who, detail, note) => `<div style="flex:1;min-width:220px;background:rgba(250,204,21,.12);border:1.5px solid #f59e0b;border-radius:10px;padding:12px 16px;">
       <div style="font-size:11.5px;color:#b45309;font-weight:800;">${icon} ${title}</div>
       <div style="font-size:20px;font-weight:900;margin-top:2px;">${who ? escapeHtml(who.n) : '<span style="font-size:13px;color:var(--text3);font-weight:400;">해당자 없음</span>'}</div>
@@ -11580,8 +11584,8 @@ function _awardKingsHtml(mv, rows) {
   return `<div class="card" style="padding:0;margin-bottom:14px;">
     <div style="padding:12px 16px;font-size:13px;font-weight:700;border-bottom:1px solid var(--border);">🏆 이달의 수리왕과 품질왕 <span style="font-size:11px;color:var(--text3);font-weight:400;">${mv}, 포상 참고용 (기준과 원자료 전부 공개)</span></div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;padding:12px 16px;">
-      ${card('🔧', '이달의 수리왕 (수리 등록 최다)', repKing, repKing ? `수리 등록 ${fmt(repKing.reg)}건` : '', repTie ? '같은 건수가 있어 불합격률이 낮은 사람으로 정함' : '')}
-      ${card('💎', '이달의 품질왕 (불합격률 최저)', qKing, qKing ? `불합격률 ${qKing.rate.toFixed(1)}% (검수 ${fmt(qKing.q.ins)}건)` : '', qTie ? '같은 불합격률이 있어 검수 건수가 많은 사람으로 정함' : '')}
+      ${card('🔧', '이달의 수리왕 (수리 등록 최다)', repKing, repKing ? `수리 등록 ${fmt(repKing.reg)}건` : '', [repTie, liveNote].filter(Boolean).join(', '))}
+      ${card('💎', '이달의 품질왕 (불합격률 최저)', qKing, qKing ? `불합격률 ${qKing.rate.toFixed(1)}% (검수 ${fmt(qKing.q.ins)}건)` : '', [qTie, liveNote].filter(Boolean).join(', '))}
     </div>
     ${partHtml}
     <div class="table-wrap"><table>
@@ -12442,85 +12446,89 @@ function _finOverBonusData() {
   });
   return { months, agg, byWorker };
 }
-// ⭐ v3.63: 건당 금액은 서버(시트 '수당설정') 공용 — 예전엔 PC별 localStorage라 PC마다 금액이 달랐음(Fable 검산 지적).
-//   서버 값이 아직 없으면(null) 이 PC 저장값(없으면 3,000)을 쓰고, 마스터 PC에서 한 번 서버로 올린다.
-window._fobServer = undefined; window._fobSeq = 0; window._fobGen = 0; window._fobBusy = false;
-const _FOB_PEND_MS = 10 * 60 * 1000;   // 저장 직후 낡은 캐시(최대 수 분)가 값을 되돌리지 않게 — 서버가 같은 값을 돌려주면 즉시 해제
+// v3.63a: 서버 값에 저장 번호(ver)가 붙음 — 화면은 지금까지 본 것(이 PC의 다른 창 포함)보다 작은 번호는 안 받음.
+//   저장은 한 번에 하나, 보내는 중 입력은 최신 값만 이어서. 보낼 때 기준 번호(baseVer)는 '이 저장을 시작할 때 본 번호'
+//   또는 '내가 방금 저장해서 받은 번호' — 그 사이 다른 PC 값이 들어오면 서버가 stale로 거절 → 서버 값을 따르고 알림(몰래 덮지 않음).
+//   서버가 비어 있으면 마스터 PC 값만 한 번 올림(onlyIfUnset), 사용자 저장은 그 업로드가 끝난 뒤에 보냄.
+window._fobServer = undefined; window._fobVer = 0; window._fobBusy = false; window._fobWant = undefined; window._fobEmpty = false; window._fobMigP = null;
 function _fobOk(n) { return Number.isInteger(n) && n >= 0 && n <= 100000; }
+function _fobStored() { try { const o = JSON.parse(localStorage.getItem('fa_fob_srv') || 'null'); if(o && _fobOk(o.amt) && Number(o.ver) > 0) return { amt: o.amt, ver: Number(o.ver) }; } catch(e) {} return null; }
+(function() { const o = _fobStored(); if(o) { window._fobServer = o.amt; window._fobVer = o.ver; } })();
 function _fobLocal() {
   try { const r = localStorage.getItem('fa_fob_amt'); if(r !== null && r !== '' && _fobOk(Number(r))) return Number(r); } catch(e) {}
   return null;
 }
-function _fobPend() {
-  try { const p = JSON.parse(localStorage.getItem('fa_fob_pend') || 'null'); if(p && _fobOk(p.amt) && Date.now() < p.until) return p; } catch(e) {}
-  return null;
-}
-function _fobSetPend(n) {
-  try { if(n === null) localStorage.removeItem('fa_fob_pend'); else localStorage.setItem('fa_fob_pend', JSON.stringify({ amt: n, until: Date.now() + _FOB_PEND_MS })); } catch(e) {}
-}
 function _fobAmt() {
-  const p = _fobPend(); if(p) return p.amt;
+  if(window._fobBusy && _fobOk(window._fobWant)) return window._fobWant;   // 저장 중에는 방금 입력한 값
   if(typeof window._fobServer === 'number') return window._fobServer;
   const l = _fobLocal();
   return l !== null ? l : 3000;
 }
-function _fobRepaint() { const el = document.getElementById('fob-wrap'); if(el) el.outerHTML = _finOverBonusHtml(); }
+// 다시 그리기 — 금액 칸에 입력 중이면 지우지 않고, 칸에서 나갈 때 다시 그림
+function _fobRepaint() {
+  const el = document.getElementById('fob-wrap');
+  if(!el) return;
+  if(el.contains(document.activeElement)) { if(!el._fobLater) { el._fobLater = true; el.addEventListener('focusout', () => { el._fobLater = false; setTimeout(_fobRepaint, 0); }, { once: true }); } return; }
+  el.outerHTML = _finOverBonusHtml();
+}
+// 서버 값 받기 — 이 창과 이 PC(다른 창 포함)가 본 것보다 작은 번호면 무시
+function _fobAdopt(amt, ver) {
+  ver = Number(ver) || 0;
+  const before = _fobAmt();
+  const st = _fobStored();
+  if(st && st.ver > window._fobVer) { window._fobServer = st.amt; window._fobVer = st.ver; window._fobEmpty = false; }   // 다른 창이 더 새 값을 봤으면 먼저 따라감
+  if(!_fobOk(amt) || ver <= 0 || ver < window._fobVer) { if(_fobAmt() !== before) _fobRepaint(); return false; }
+  window._fobServer = amt; window._fobVer = ver; window._fobEmpty = false;
+  try { if(!st || ver >= st.ver) { localStorage.setItem('fa_fob_srv', JSON.stringify({ amt, ver })); localStorage.setItem('fa_fob_amt', String(amt)); } } catch(e) {}
+  if(_fobAmt() !== before) _fobRepaint();
+  return true;
+}
 function _fobFromServer(data) {
   if(!data || !('fobAmt' in data) || isClientMode()) return;   // 서버 미배포(필드 없음)면 손대지 않음
-  const before = _fobAmt(), p = _fobPend();
-  if(typeof data.fobAmt === 'number') {
-    if(p && p.amt !== data.fobAmt) return;   // 방금 저장한 값이 아직 안 실린 낡은 응답 — 무시
-    if(p) _fobSetPend(null);
-    window._fobServer = data.fobAmt; window._fobGen++;
-    try { localStorage.setItem('fa_fob_amt', String(data.fobAmt)); } catch(e) {}
-  } else if(data.fobAmt === null && !p && !window._fobMigrated) {
+  if(typeof data.fobAmt === 'number') { _fobAdopt(data.fobAmt, data.fobVer); return; }
+  if(data.fobAmt === null && window._fobVer === 0 && !_fobStored()) {
+    if(!window._fobEmpty) { window._fobEmpty = true; _fobRepaint(); }
     const l = _fobLocal();
-    if(l !== null && currentUser === MASTER_NAME) _fobMigrate(l);
+    if(l !== null && currentUser === MASTER_NAME && !window._fobMigP) _fobMigrate(l);
   }
-  if(_fobAmt() !== before) _fobRepaint();
 }
-// 첫 이전: 서버가 비어 있을 때만 저장(onlyIfUnset) — 이미 값이 있으면 서버가 그 값을 돌려주고 그걸 따름
-async function _fobMigrate(l) {
-  window._fobMigrated = true;
-  const g0 = window._fobGen, s0 = window._fobSeq;
-  let r = null;
-  try { r = await gasCall({ action: 'saveFobAmt', amt: l, onlyIfUnset: '1' }); } catch(e) {}
-  if(r && r.ok === true && (g0 !== window._fobGen || s0 !== window._fobSeq)) return;   // 그 사이 사용자 저장·새 서버 값 — 늦은 응답 버림
-  if(r && r.ok === true && _fobOk(r.fobAmt)) {
-    window._fobGen++;
-    const before = _fobAmt();
-    window._fobServer = r.fobAmt;
-    try { localStorage.setItem('fa_fob_amt', String(r.fobAmt)); } catch(e) {}
-    if(_fobAmt() !== before) _fobRepaint();
-  } else window._fobMigrated = false;   // 실패면 다음 동기화 때 다시
+function _fobMigrate(l) {
+  window._fobMigP = (async () => {
+    let r = null;
+    try { r = await gasCall({ action: 'saveFobAmt', amt: l, onlyIfUnset: '1', reqId: 'm' + Date.now() + Math.random().toString(36).slice(2, 8) }); } catch(e) {}
+    if(r && r.ok === true) _fobAdopt(r.fobAmt, r.fobVer);
+  })().finally(() => { window._fobMigP = null; });
+  return window._fobMigP;
 }
-// 저장은 한 번에 하나씩 — 보내는 중에 새로 입력하면 끝난 뒤 최신 값만 이어서 보냄 (서버에 마지막으로 쓰이는 값 = 최신 입력)
 async function _fobSave(n) {
-  window._fobSeq++; window._fobWant = n;
-  _fobSetPend(n); _fobRepaint();
-  if(window._fobBusy) return;
-  window._fobBusy = true;
+  window._fobWant = n;
+  if(window._fobBusy) { _fobRepaint(); return; }
+  window._fobBusy = true; _fobRepaint();
+  let msg = null;
   try {
+    if(window._fobMigP) { try { await window._fobMigP; } catch(e) {} }   // 첫 업로드가 끝난 뒤 그 번호 기준으로
+    let base = window._fobVer;   // 이 저장을 시작할 때 본 번호 — 그 뒤 들어온 다른 PC 값은 base를 바꾸지 않음
     for(;;) {
       const want = window._fobWant;
       let r = null;
-      try { r = await gasCall({ action: 'saveFobAmt', amt: want }); } catch(e) {}
-      const ok = r && r.ok === true && r.fobAmt === want;
-      if(ok) {   // 성공한 값은 바로 기억 — 다음 값이 실패하면 이 값으로 돌아감
-        window._fobServer = want; window._fobGen++;
-        try { localStorage.setItem('fa_fob_amt', String(want)); } catch(e) {}
-      }
-      if(window._fobWant !== want) continue;
-      if(ok) {
-        notify(`건당 ${fmt(want)}원 저장 — 모든 PC에 같은 금액으로 보입니다.`);
+      try { r = await gasCall({ action: 'saveFobAmt', amt: want, baseVer: base, reqId: 'u' + Date.now() + Math.random().toString(36).slice(2, 8) }); } catch(e) {}
+      if(r && r.ok === true) {
+        _fobAdopt(r.fobAmt, r.fobVer); base = Number(r.fobVer) || base;
+        if(window._fobWant !== want) continue;   // 보내는 사이 새로 입력 → 최신 값을 이어서
+        msg = [`건당 ${fmt(want)}원 저장 — 모든 PC에 같은 금액으로 보입니다.`];
+      } else if(r && r.error === 'stale') {
+        _fobAdopt(r.fobAmt, r.fobVer);
+        msg = [`다른 컴퓨터에서 먼저 ${fmt(r.fobAmt)}원으로 바뀌었어요. 바꾸려면 다시 입력해 주세요.`, 'error'];
+      } else if(window._fobWant !== want) {
+        continue;   // 이번 값은 실패했지만 그 사이 새로 입력한 값이 있으면 그걸 보냄
       } else {
-        _fobSetPend(null);
-        notify('건당 금액 저장 실패 — 다시 입력해 주세요.', 'error');
+        msg = [r && r.error === 'old-client' ? '화면이 옛 버전이에요. 새로고침 후 다시 입력해 주세요.' : '건당 금액 저장 실패 — 다시 입력해 주세요.', 'error'];
       }
       break;
     }
-  } finally { window._fobBusy = false; }
+  } finally { window._fobBusy = false; window._fobWant = undefined; }
   _fobRepaint();
+  if(msg) notify(...msg);
 }
 function _fobSet(v) {
   const raw = Number(v);
@@ -12612,6 +12620,7 @@ function _finOverBonusHtml() {
       </span>
     </div>
     <div style="padding:12px 16px;">
+      ${window._fobEmpty ? '<div style="font-size:12px;font-weight:700;color:#b45309;background:rgba(245,158,11,.1);border:1px solid #f59e0b;border-radius:8px;padding:6px 10px;margin-bottom:8px;">⚠ 건당 금액이 아직 서버에 없어요. 마스터 컴퓨터에서 위 칸에 금액을 한 번 입력해 주세요 (그전엔 컴퓨터마다 다르게 보일 수 있어요).</div>' : ''}
       <div style="font-size:12.5px;line-height:1.7;color:var(--text2);margin-bottom:10px;">
         추천 고정가: <b style="font-size:16px;color:var(--text);">${fmt(rec)}원/건</b>
         <span style="font-size:11px;color:var(--text3);">— 최근 6개월 중 건당 공임이 가장 낮았던 ${Number(floorM.slice(5))}월(${fmt(floorAvg)}원)의 약 12%. 공임이 제일 안 나온 달에도 이 비율이면 이익을 해치지 않아요.</span><br>
@@ -19610,7 +19619,8 @@ async function renderReport() {
     const _awTeam = (workers || []).filter(n => n !== MASTER_NAME && isActiveWorker(n));
     const _awOv = n => (tierMap[n] === LEAD_TIER() || (roleMap[n] || 'engineer') === 'inspector') ? 'indirect' : 'direct';
     const _awCnt = {};
-    monthEntries.forEach(e => { const w2 = String(e.worker || '').split('::')[0]; if(w2) _awCnt[w2] = (_awCnt[w2] || 0) + 1; });
+    // v3.65a: 파트 필터(monthEntries는 _pfOn으로 걸러짐)와 무관하게 그 달 전체 등록 수 — 필터 켜면 수리왕이 틀리게 나오던 것 (페이블 검증)
+    entries.forEach(e => { if(!toLocalDay(e.date).startsWith(monthVal)) return; const w2 = String(e.worker || '').split('::')[0]; if(w2) _awCnt[w2] = (_awCnt[w2] || 0) + 1; });
     const _awHtml = _finAwardsHtml(monthVal, _awTeam, _awOv, _grAggregates(), _awCnt);
     if(_awHtml) h += `<div style="margin-top:14px;">${_awHtml}</div>`;
   } catch(e) {}
