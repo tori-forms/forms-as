@@ -2870,7 +2870,7 @@ const _DATA_MUTATION_ACTIONS = new Set([
   'addInspection', 'updateInspection', 'deleteInspection', 'completeRework', // 검수
   'addDoc', 'deleteDoc',                                    // 교육자료
   'addStockLog', 'saveStock',                               // 재고
-  'saveKPI', 'savePriceSettings', 'savePassword', 'saveWorkers', // 설정
+  'saveKPI', 'savePriceSettings', 'savePassword', 'saveWorkers', 'saveFobAmt', // 설정
   'restartAging', 'updateRepairStatus'                      // 상태
 ]);
 
@@ -2965,6 +2965,7 @@ function gasCall(params) {
     addInspection:1, completeRework:1,   // ⭐ v2.70i: 서버 qualityId 멱등(Code.gs v2.70c) → 검수/재작업 처리 응답 유실 시 자동 재전송 (유실 = 검수대기 재등장의 원인 1)
     adjustStockBatch:1,   // ⭐ v2.72: 항목별 logId 멱등(Code.gs v2.72) → 재전송 안전
     updateRepairStatusBulk:1,   // ⭐ v2.72b: 같은 상태 재설정은 무해 → 자연 멱등
+    saveFobAmt:1,   // ⭐ v3.63: 같은 값 덮어쓰기라 재전송 안전
     addShipLogBulk:1   // ⭐ v2.82e: 서버가 (시리얼+출고일) 중복을 걸러줌(v2.76 skipped) → 재전송 안전. 대량 출고 중 응답 유실 1번에 전체 실패하던 문제 해소
   };
   // ⭐ v2.62b: 멱등 액션은 첫 전송을 짧게 — 응답 유실 시 재전송이 빨리 개입
@@ -3375,6 +3376,7 @@ async function syncData(silent=false, force=false, _snapData=null) {
     // ⭐ v2.66b: 회사 지정 휴무일 (법정 공휴일 아닌 자체 휴무 — 예: 제헌절)
     // ⭐ v2.66d: 서버 응답(캐시 파이프라인)이 아직 낡아 필드가 없으면 localStorage 백업으로 복원 —
     //   재빌드·발행이 따라잡기 전에도 새로고침 직후부터 미달 판정·주차 계산에 반영되도록.
+    _fobFromServer(data);   // ⭐ v3.63: 초과건 수당 건당 금액 (서버 공용)
     if(Array.isArray(data.companyHolidays)) {
       window.COMPANY_HOLIDAYS = data.companyHolidays;
       try { localStorage.setItem('fa_company_holidays', JSON.stringify(data.companyHolidays)); } catch(e) {}
@@ -12387,16 +12389,90 @@ function _finOverBonusData() {
   });
   return { months, agg, byWorker };
 }
+// ⭐ v3.63: 건당 금액은 서버(시트 '수당설정') 공용 — 예전엔 PC별 localStorage라 PC마다 금액이 달랐음(Fable 검산 지적).
+//   서버 값이 아직 없으면(null) 이 PC 저장값(없으면 3,000)을 쓰고, 마스터 PC에서 한 번 서버로 올린다.
+window._fobServer = undefined; window._fobSeq = 0; window._fobGen = 0; window._fobBusy = false;
+const _FOB_PEND_MS = 10 * 60 * 1000;   // 저장 직후 낡은 캐시(최대 수 분)가 값을 되돌리지 않게 — 서버가 같은 값을 돌려주면 즉시 해제
+function _fobOk(n) { return Number.isInteger(n) && n >= 0 && n <= 100000; }
+function _fobLocal() {
+  try { const r = localStorage.getItem('fa_fob_amt'); if(r !== null && r !== '' && _fobOk(Number(r))) return Number(r); } catch(e) {}
+  return null;
+}
+function _fobPend() {
+  try { const p = JSON.parse(localStorage.getItem('fa_fob_pend') || 'null'); if(p && _fobOk(p.amt) && Date.now() < p.until) return p; } catch(e) {}
+  return null;
+}
+function _fobSetPend(n) {
+  try { if(n === null) localStorage.removeItem('fa_fob_pend'); else localStorage.setItem('fa_fob_pend', JSON.stringify({ amt: n, until: Date.now() + _FOB_PEND_MS })); } catch(e) {}
+}
 function _fobAmt() {
-  let v = 3000;
-  try { const s = Number(localStorage.getItem('fa_fob_amt')); if(s > 0) v = s; } catch(e) {}
-  return v;
+  const p = _fobPend(); if(p) return p.amt;
+  if(typeof window._fobServer === 'number') return window._fobServer;
+  const l = _fobLocal();
+  return l !== null ? l : 3000;
+}
+function _fobRepaint() { const el = document.getElementById('fob-wrap'); if(el) el.outerHTML = _finOverBonusHtml(); }
+function _fobFromServer(data) {
+  if(!data || !('fobAmt' in data) || isClientMode()) return;   // 서버 미배포(필드 없음)면 손대지 않음
+  const before = _fobAmt(), p = _fobPend();
+  if(typeof data.fobAmt === 'number') {
+    if(p && p.amt !== data.fobAmt) return;   // 방금 저장한 값이 아직 안 실린 낡은 응답 — 무시
+    if(p) _fobSetPend(null);
+    window._fobServer = data.fobAmt; window._fobGen++;
+    try { localStorage.setItem('fa_fob_amt', String(data.fobAmt)); } catch(e) {}
+  } else if(data.fobAmt === null && !p && !window._fobMigrated) {
+    const l = _fobLocal();
+    if(l !== null && currentUser === MASTER_NAME) _fobMigrate(l);
+  }
+  if(_fobAmt() !== before) _fobRepaint();
+}
+// 첫 이전: 서버가 비어 있을 때만 저장(onlyIfUnset) — 이미 값이 있으면 서버가 그 값을 돌려주고 그걸 따름
+async function _fobMigrate(l) {
+  window._fobMigrated = true;
+  const g0 = window._fobGen, s0 = window._fobSeq;
+  let r = null;
+  try { r = await gasCall({ action: 'saveFobAmt', amt: l, onlyIfUnset: '1' }); } catch(e) {}
+  if(r && r.ok === true && (g0 !== window._fobGen || s0 !== window._fobSeq)) return;   // 그 사이 사용자 저장·새 서버 값 — 늦은 응답 버림
+  if(r && r.ok === true && _fobOk(r.fobAmt)) {
+    window._fobGen++;
+    const before = _fobAmt();
+    window._fobServer = r.fobAmt;
+    try { localStorage.setItem('fa_fob_amt', String(r.fobAmt)); } catch(e) {}
+    if(_fobAmt() !== before) _fobRepaint();
+  } else window._fobMigrated = false;   // 실패면 다음 동기화 때 다시
+}
+// 저장은 한 번에 하나씩 — 보내는 중에 새로 입력하면 끝난 뒤 최신 값만 이어서 보냄 (서버에 마지막으로 쓰이는 값 = 최신 입력)
+async function _fobSave(n) {
+  window._fobSeq++; window._fobWant = n;
+  _fobSetPend(n); _fobRepaint();
+  if(window._fobBusy) return;
+  window._fobBusy = true;
+  try {
+    for(;;) {
+      const want = window._fobWant;
+      let r = null;
+      try { r = await gasCall({ action: 'saveFobAmt', amt: want }); } catch(e) {}
+      const ok = r && r.ok === true && r.fobAmt === want;
+      if(ok) {   // 성공한 값은 바로 기억 — 다음 값이 실패하면 이 값으로 돌아감
+        window._fobServer = want; window._fobGen++;
+        try { localStorage.setItem('fa_fob_amt', String(want)); } catch(e) {}
+      }
+      if(window._fobWant !== want) continue;
+      if(ok) {
+        notify(`건당 ${fmt(want)}원 저장 — 모든 PC에 같은 금액으로 보입니다.`);
+      } else {
+        _fobSetPend(null);
+        notify('건당 금액 저장 실패 — 다시 입력해 주세요.', 'error');
+      }
+      break;
+    }
+  } finally { window._fobBusy = false; }
+  _fobRepaint();
 }
 function _fobSet(v) {
-  const n = Math.max(0, Number(v) || 0);
-  try { localStorage.setItem('fa_fob_amt', String(n)); } catch(e) {}
-  const el = document.getElementById('fob-wrap');
-  if(el) el.outerHTML = _finOverBonusHtml();
+  const raw = Number(v);
+  if(String(v).trim() === '' || !isFinite(raw) || raw < 0 || raw > 100000) { notify('0~100,000원 사이로 입력해 주세요.', 'error'); _fobRepaint(); return; }
+  _fobSave(Math.round(raw));
 }
 function _fobMonSet(v) {
   window._fobMon = v;
