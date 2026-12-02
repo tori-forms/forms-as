@@ -1878,6 +1878,12 @@ window.addEventListener('DOMContentLoaded', function(){
     <div class="section-header">
       <span class="section-title">📦 외부 작업 요청 <span id="sr-count" style="font-size:13px;color:var(--text2);font-weight:500;"></span></span>
     </div>
+    <div id="sr-subtabs" style="display:flex;gap:6px;margin-bottom:12px;">
+      <button class="btn btn-sm btn-primary" data-v="work" onclick="srView('work')">입고·진행</button>
+      <button class="btn btn-sm" data-v="ship" onclick="srView('ship')">출고 내역</button>
+    </div>
+    <div id="sr-ship-pane" style="display:none;"></div>
+    <div id="sr-work-pane">
     <div class="card" style="margin-bottom:16px;">
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;">
         <label style="font-size:12.5px;">입고일<br><input type="date" id="sr-date" style="width:150px;"></label>
@@ -1898,6 +1904,7 @@ window.addEventListener('DOMContentLoaded', function(){
     </div>
     <div style="margin-bottom:10px;"><input type="text" id="sr-search" oninput="renderSpecialReqs()" placeholder="시리얼 검색" style="width:240px;"></div>
     <div id="sr-list"></div>
+    </div>
   </div>
 
   <div id="tab-shipview" class="section">
@@ -18192,19 +18199,57 @@ function srQuote(i) {
   if(!dates.length) { notify('출고 완료된 시리얼이 없습니다.', 'error'); return; }
   const go = d => {
     d = String(d).trim();
-    const rows = shipped.filter(r => dayOf(r) === d);
-    if(!rows.length) { notify(`${d} 출고분이 없습니다. 출고일: ${dates.join(', ')}`, 'error'); return; }
-    const works = [...new Set(rows.map(r => r.work).filter(Boolean))].join('·');
-    return issueQuote(`${n} ${d}`, { items: rows.map(r => ({ model: r.model, total: Number(r.price) || 0 })), serialNo: d ? d.replace(/-/g, '/') : n,
-      name: m => `${m}태블릿 ${works}`, file: `폼즈_외부작업견적서_${String(n).replace(/[\/:*?"<>|\s]+/g, '')}_${d.replace(/-/g, '')}.docx` });
+    if(!shipped.some(r => dayOf(r) === d)) { notify(`${d} 출고분이 없습니다. 출고일: ${dates.join(', ')}`, 'error'); return; }
+    return srQuoteFor(n, d);
   };
   if(dates.length === 1) return go(dates[0]);
   openPromptModal('견적서 출고일', `출고일별로 그날 출고분만 견적서를 만듭니다.\n${dates.map(d => `${d || '(출고일 없음)'}: ${shipped.filter(r => dayOf(r) === d).length}대`).join('\n')}`,
     'YYYY-MM-DD', go, '견적서 발행', dates[dates.length - 1]);
 }
+// 묶음 n의 출고일 d 출고분만 견적서 (srQuote와 출고 내역이 같이 씀)
+function srQuoteFor(n, d) {
+  const rows = specialReqList.filter(x => x.batch === n && x.status === 'shipped' && (x.shipDate || '') === d);
+  if(!rows.length) { notify(`${d} 출고분이 없습니다.`, 'error'); return; }
+  const works = [...new Set(rows.map(r => r.work).filter(Boolean))].join('·');
+  return issueQuote(`${n} ${d}`, { items: rows.map(r => ({ model: r.model, total: Number(r.price) || 0 })), serialNo: d ? d.replace(/-/g, '/') : n,
+    name: m => `${m}태블릿 ${works}`, file: `폼즈_외부작업견적서_${String(n).replace(/[\/:*?"<>|\s]+/g, '')}_${d.replace(/-/g, '')}.docx` });
+}
+// ⭐ v3.67: 출고 내역 — 출고완료분을 출고일·묶음별로 묶어 보고 그 줄에서 견적서 (민규님 2026-12-02)
+function srView(v) {
+  window._srView = v;
+  document.getElementById('sr-work-pane').style.display = v === 'ship' ? 'none' : '';
+  document.getElementById('sr-ship-pane').style.display = v === 'ship' ? '' : 'none';
+  document.querySelectorAll('#sr-subtabs button').forEach(b => b.classList.toggle('btn-primary', b.dataset.v === v));
+  renderSrShipLog();
+}
+function renderSrShipLog() {
+  const el = document.getElementById('sr-ship-pane'); if(!el || window._srView !== 'ship') return;
+  const g = new Map();
+  specialReqList.filter(x => x.status === 'shipped').forEach(x => { const k = (x.shipDate || '') + '\u0001' + x.batch; if(!g.has(k)) g.set(k, []); g.get(k).push(x); });
+  const keys = window._srShipKeys = [...g.keys()].sort((a, b) => b.localeCompare(a));
+  if(!keys.length) { el.innerHTML = '<div class="empty" style="padding:18px;">출고 완료된 외부 작업이 없습니다.</div>'; return; }
+  window._srShipOpen = window._srShipOpen || {};
+  let tot = 0, totAmt = 0;
+  const body = keys.map((k, i) => {
+    const rows = g.get(k), [d, b] = k.split('\u0001'), amt = rows.reduce((s, r) => s + (Number(r.price) || 0), 0);
+    tot += rows.length; totAmt += amt;
+    const kinds = [...new Set(rows.map(r => `${r.model} ${r.work}`))].join(', ');
+    const open = !!window._srShipOpen[k];
+    return `<tr><td><b>${escapeHtml(d || '(출고일 없음)')}</b></td><td>${escapeHtml(b)}</td><td>${escapeHtml(kinds)}</td>
+      <td style="text-align:right;">${fmt(rows.length)}대</td><td style="text-align:right;"><b>${fmt(amt)}원</b></td>
+      <td style="white-space:nowrap;"><button class="btn btn-sm" onclick="srShipQuote(${i})">🧾 견적서</button> <button class="btn btn-sm" onclick="srShipToggle(${i})">${open ? '접기' : '시리얼'}</button></td></tr>`
+      + (open ? `<tr><td colspan="6" style="font-family:monospace;font-size:12px;line-height:1.7;">${rows.map(r => escapeHtml(r.serial)).sort().join(' ')}</td></tr>` : '');
+  }).join('');
+  el.innerHTML = `<div class="card"><div style="font-size:13px;margin-bottom:8px;">출고 ${keys.length}건 · 총 <b>${fmt(tot)}대 = ${fmt(totAmt)}원</b>
+      <span style="color:var(--text3);">— 출고일·묶음별. 견적서는 그날 출고분만 나옵니다.</span></div>
+    <div class="table-wrap"><table style="font-size:12.5px;"><thead><tr><th>출고일</th><th>묶음</th><th>기종·작업</th><th>대수</th><th>금액</th><th></th></tr></thead><tbody>${body}</tbody></table></div></div>`;
+}
+function srShipQuote(i) { const k = (window._srShipKeys || [])[i]; if(!k) return; const [d, b] = k.split('\u0001'); srQuoteFor(b, d); }
+function srShipToggle(i) { const k = (window._srShipKeys || [])[i]; if(!k) return; window._srShipOpen[k] = !window._srShipOpen[k]; renderSrShipLog(); }
 function srToggleOpen(i) { const b = window._srGroups[i]; window._srOpen[b] = !window._srOpen[b]; renderSpecialReqs(); }
 function renderSpecialReqs() {
   const el = document.getElementById('sr-list'); if(!el) return;
+  renderSrShipLog();   // v3.67: 출고 내역을 보고 있으면 같이 갱신
   const q = normalizeSerial((document.getElementById('sr-search') || {}).value || '').trim();
   const groups = new Map();
   specialReqList.forEach(x => { if(!groups.has(x.batch)) groups.set(x.batch, []); groups.get(x.batch).push(x); });
