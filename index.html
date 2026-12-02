@@ -2985,7 +2985,11 @@ function gasCall(params) {
   //   부르는 쪽은 실패를 '확인 못 함'으로 다루므로 빈 데이터·'삭제됨' 등으로 오판하지 않음. savePassword의 auth는 '현재 비번 틀림'이라 제외
   const _authDeny = r => {
     if(r === null || (r && r.ok === false && r.error === 'auth' && !(params && params.action === 'savePassword'))) {
-      try { localStorage.removeItem('fa_pass'); } catch(e) {}
+      // v3.68c: 그 사이 새로 로그인해 받은 출입증이면 건드리지 않음 (늦게 온 거절이 새 출입증을 지우지 않게)
+      if(_passGet() === _auth) {
+        if(_auth) { try { localStorage.removeItem('fa_pass'); } catch(e) {} }
+        if(currentUser && (params || {}).action !== 'passRenew') _passGone();   // 거절된 순간 바로 '로그인 만료' 안내 (passRenew는 비번 해시로 한 번 더 해 봄)
+      }
       throw new Error('auth');
     }
     return r;
@@ -14364,7 +14368,13 @@ async function addEntry() {
         await syncData(true, true);
       } catch(e) { console.warn(e); }
     }, 1500);
-  } catch {
+  } catch(e) {
+    if(e && e.message === 'auth') {   // v3.68c: 출입증 거절 = 서버가 락·시트 전에 멈춤(실행 안 됨) — 낙관 반영·차감 마커 없음
+      _pendQRemove(_addLogKey);
+      notifyPersist('저장 안 됨 — 다시 로그인한 뒤 해 주세요.', 'error');
+      busy = false; btn.disabled = false; btn.textContent = '수리 등록';
+      return;
+    }
     // ⭐ v2.62c: 응답 유실 = 서버는 대부분 이미 처리(멱등 재전송 2회 발신됨) → 낙관 반영.
     //   목록에 즉시 표시하고 3분 보호 — 서버 데이터가 확인하면 보호 해제, 정말 미등록이면 3분 뒤 사라짐.
     const _optEntry = {id, worker, serial, works, total, date, note, model, parts:partsSnapshot0, status: 'aging', agingStart: date, reentry:_reJson};
@@ -16707,6 +16717,12 @@ async function saveEdit() {
         return;
       }
     } catch(e) {
+      if(e && e.message === 'auth') {   // v3.68c: 출입증 거절 = 실행 안 됨 — 확인·재고 정산할 것 없음
+        _pendQRemove(_editLogKey);
+        notifyPersist('저장 안 됨 — 다시 로그인한 뒤 해 주세요.', 'error');
+        btn.disabled=false; btn.textContent='저장';
+        return;
+      }
       // ⭐ v2.74a: 추측형 안내 대신 서버 시트 직접 확인 → 반영 확정 시 '재고 delta'까지 정확히 1회 정산.
       //   (기존엔 응답 유실 시 서버 parts는 바뀌었는데 재고 증감은 유실되던 구멍이 있었음)
       notify('⏳ 서버 응답이 늦어 수정 확인 중입니다 — 잠시 후 결과를 알려드릴게요.');
