@@ -4160,8 +4160,13 @@ function _pwLocalOk(name, h) { try { return !!h && JSON.parse(localStorage.getIt
 function _pwLocalSave(name, h) {
   try { const m = JSON.parse(localStorage.getItem('fa_pw_ok') || '{}'); if(h) m[String(name).trim()] = h; else delete m[String(name).trim()]; localStorage.setItem('fa_pw_ok', JSON.stringify(m)); } catch(e) {}
 }
-function _pwBgRecheck(name, h) {
+function _pwBgRecheck(name, h, role) {
   _pwServerCheck(name, h).then(r => {
+    if(r.match && r.mustChange) {   // ⭐ v3.68d: 오래된 비번 — 로그아웃하고 새로 정하는 화면으로
+      _pwLocalSave(name, '');
+      if(currentUser === name) { logout(true); pwLoginStart(name, role, h); }
+      return;
+    }
     if(r.match) return;
     _pwLocalSave(name, '');
     if(currentUser === name) { alert('비밀번호가 바뀌었거나 초기화되었습니다. 다시 로그인해주세요.'); location.reload(); }
@@ -4335,6 +4340,7 @@ let _selectedAdminName = null;
 let _pwLoginName = null;     // 비번 입력 중인 엔지니어/QC 이름
 let _pwLoginRole = null;     // 'engineer' | 'qc'
 let _pwLoginIsSetup = false; // 신규 설정 모드 여부
+let _pwLoginOld = '';        // ⭐ v3.68d: 새로 정하기 모드 — 방금 맞게 입력한 지금 비번의 해시 (서버 mustChange)
 
 function _hidePwStep() {
   const s = document.getElementById('login-step-pw');
@@ -4387,7 +4393,7 @@ function showLoginAdmin() {
 }
 
 // ⭐ 엔지니어/QC 비밀번호 로그인 — 이름 클릭 시 진입
-function pwLoginStart(name, role) {
+function pwLoginStart(name, role, mustOld) {
   // ⭐ 비번 맵이 비어있을 때만 차단 (데이터 로딩 실패해도 비번만 오면 로그인 허용)
   const pwReady = window.PASSWORD_MAP && Object.keys(window.PASSWORD_MAP).length > 0;
   if(!pwReady) {
@@ -4400,7 +4406,8 @@ function pwLoginStart(name, role) {
   _pwLoginName = name;
   _pwLoginRole = role || 'engineer';
   const hasPw = !!getPwHash(name);
-  _pwLoginIsSetup = !hasPw;  // 비번 미등록이면 '설정' 모드
+  _pwLoginOld = mustOld || '';
+  _pwLoginIsSetup = !hasPw || !!_pwLoginOld;  // 비번 미등록이면 '설정' 모드, 새로 정하기도 같은 화면
 
   // 단계 전환
   document.getElementById('login-step-1').style.display = 'none';
@@ -4419,10 +4426,10 @@ function pwLoginStart(name, role) {
   i1.value = ''; i2.value = '';
 
   if(_pwLoginIsSetup) {
-    document.getElementById('pw-login-sub').textContent = '처음 로그인이에요. 새 비밀번호를 설정해주세요 (4자 이상).';
+    document.getElementById('pw-login-sub').textContent = _pwLoginOld ? '보안을 위해 비밀번호를 새로 정해 주세요 (예전 비밀번호와 다르게).' : '처음 로그인이에요. 새 비밀번호를 설정해주세요 (4자 이상).';
     i1.placeholder = '새 비밀번호 (4자 이상)';
     i2.style.display = 'block';
-    document.getElementById('pw-login-btn').textContent = '설정하고 입장';
+    document.getElementById('pw-login-btn').textContent = _pwLoginOld ? '바꾸고 입장' : '설정하고 입장';
   } else {
     document.getElementById('pw-login-sub').textContent = '비밀번호를 입력해주세요';
     i1.placeholder = '비밀번호';
@@ -4452,6 +4459,27 @@ async function pwLoginSubmit() {
     if(pw1.length < 4) { errEl.textContent = '비밀번호는 4자 이상이어야 합니다.'; return; }
     if(pw1 !== pw2) { errEl.textContent = '비밀번호 확인이 일치하지 않습니다.'; return; }
     const newHash = await sha256(pw1);
+    if(_pwLoginOld) {   // ⭐ v3.68d: 새로 정하기 — 서버 저장·출입증까지 확인하고 입장 (낙관 입장 없음)
+      if(newHash === _pwLoginOld) { errEl.textContent = '예전 비밀번호와 다르게 정해 주세요.'; return; }
+      errEl.textContent = '저장 중...';
+      let r;
+      try {
+        r = await gasCall({ action: 'savePassword', name: name, hash: newHash, oldHash: _pwLoginOld });
+        if(r && r.ok === true) r = await _pwServerCheck(name, newHash);
+      } catch(e) { errEl.textContent = _pwErrMsg(e); return; }
+      if(!(r && r.match && !r.mustChange)) {
+        const er = r && r.error;
+        errEl.textContent = er === 'same' ? '예전 비밀번호와 다르게 정해 주세요.' : er === 'locked' ? _pwErrMsg({ message: 'locked' }) : '비밀번호를 바꾸지 못했습니다. 처음부터 다시 로그인해주세요.';
+        return;
+      }
+      errEl.textContent = '';
+      _pwLoginOld = '';
+      (window.PASSWORD_MAP = window.PASSWORD_MAP || {})[name] = newHash;
+      _pwLocalSave(name, newHash);
+      loginAs(name);
+      notify('비밀번호가 변경되었습니다.');
+      return;
+    }
     // ⭐ v2.73b: 낙관 입장 — 서버 저장(러시아워엔 10초+)을 기다리지 않고 즉시 입장.
     //   비밀번호는 로컬에 먼저 반영·보호하고 백그라운드로 저장(멱등 재전송). 실패 시 명확히 알림.
     if(!window.PASSWORD_MAP) window.PASSWORD_MAP = {};
@@ -4485,11 +4513,12 @@ async function pwLoginSubmit() {
       errEl.textContent = '';
       if(!_r.has) { window.PASSWORD_MAP[name] = ''; pwLoginStart(name, _pwLoginRole); return; }   // 초기화된 계정 → 새 비번 설정
       _ok = _r.match;
+      if(_ok && _r.mustChange) { pwLoginStart(name, _pwLoginRole, h); return; }   // ⭐ v3.68d: 새로 정해야 입장
       if(_ok) _pwLocalSave(name, h);
     }
     if(_ok) {
       loginAs(name);
-      if(_fast) _pwBgRecheck(name, h);
+      if(_fast) _pwBgRecheck(name, h, _pwLoginRole);
     } else {
       errEl.textContent = '비밀번호가 틀렸습니다.';
       document.getElementById('pw-login-input1').value = '';
@@ -4508,9 +4537,9 @@ function selectAdmin(name) {
   document.getElementById('login-error').textContent = '';
 }
 
-function logout() {
+function logout(force) {
   if(!currentUser) return;
-  if(!confirm('로그아웃하시겠어요?')) return;
+  if(force !== true && !confirm('로그아웃하시겠어요?')) return;
   // ⭐ v3.24: 경영분석 다시 잠금 — 같은 창에서 다음 사람이 2차 암호 없이 연봉을 보지 않게
   if(window._finUnlocked) { window._finUnlocked = false; window._salShow = false; try { window.FINANCE = __finDec(window._FINANCE_RAW) || null; } catch(e) {} }
   currentUser = '';
@@ -4572,7 +4601,7 @@ async function submitPasswordChange() {
   // GAS 호출
   try {
     const _sr = await gasCall({ action: 'savePassword', name: currentUser, hash: newHash, oldHash: curHash });
-    if(!_sr || _sr.ok !== true) { errorEl.textContent = (_sr && _sr.error) === 'locked' ? _pwErrMsg({message:'locked'}) : '현재 비밀번호가 틀렸습니다.'; return; }
+    if(!_sr || _sr.ok !== true) { const _er = _sr && _sr.error; errorEl.textContent = _er === 'locked' ? _pwErrMsg({message:'locked'}) : _er === 'same' ? '예전 비밀번호와 다르게 정해 주세요.' : '현재 비밀번호가 틀렸습니다.'; return; }
     // 로컬 PASSWORD_MAP 즉시 갱신
     if(!window.PASSWORD_MAP) window.PASSWORD_MAP = {};
     window.PASSWORD_MAP[currentUser] = newHash;
@@ -4643,7 +4672,7 @@ async function loginMaster() {
   const pw = document.getElementById('master-pw').value;
   const h = await sha256(pw);
   // ⭐ v3.24: 서버 비교 (마스터 미등록 시 예전 비번 폴백도 서버가 처리)
-  if(_pwLocalOk(_selectedAdminName, h)) { loginAs(_selectedAdminName); _pwBgRecheck(_selectedAdminName, h); return; }   // ⭐ v3.24a
+  if(_pwLocalOk(_selectedAdminName, h)) { loginAs(_selectedAdminName); _pwBgRecheck(_selectedAdminName, h, 'admin'); return; }   // ⭐ v3.24a
   document.getElementById('login-error').textContent = '확인 중...';
   let r;
   try { r = await _pwServerCheck(_selectedAdminName, h); }
@@ -4652,6 +4681,7 @@ async function loginMaster() {
   let ok = false;
   if(r.has) {
     ok = r.match;
+    if(ok && r.mustChange) { pwLoginStart(_selectedAdminName, 'admin', h); return; }   // ⭐ v3.68d
     if(ok) _pwLocalSave(_selectedAdminName, h);
   } else {
     // ⭐ v3.68a: 비밀번호 미등록 관리자 — 빈 비번 입장 대신 첫 비번 설정으로 (설정해야 출입증이 나와 데이터가 보임)
