@@ -2842,6 +2842,38 @@ const parseWorks = w => {
   if(Array.isArray(w)) return w;
   try { return JSON.parse(w); } catch { return String(w).split(',').filter(Boolean); }
 };
+// ⭐ v3.66: 기타작업만 있는 수리 등록은 실적 건수에서 3건 = 1건 (민규님 2026-12-02, 12월 등록분부터 — 11월 이전은 그대로).
+//   실적(목표 달성·초과·수리왕·추세·건수 카드)에만 적용. 공임비·매출·견적·부품 소모 계산은 그대로 1건.
+//   판정은 '지금 작업 목록'(e.works)만 봄: 부품 추가, 무상 여부, 메모 태그([무상작업:...])는 상관없음. 수정으로 작업이 바뀌면 다시 판정.
+//   작업이 비어 있는 등록은 예전처럼 1건 (검사요청은 별도 시트라 원래 실적에 안 들어감).
+const ETC_ONLY_CONV_START = '2026-12-01';
+function _etcOnlyConv(e) {
+  if(!e || toLocalDay(e.date) < ETC_ONLY_CONV_START) return false;
+  let ws = [];
+  try { ws = parseWorks(e.works == null ? [] : e.works); } catch(err) {}
+  return Array.isArray(ws) && ws.length > 0 && ws.every(k => String(k).trim() === 'etc');
+}
+function _repSplit(list) {   // {n: 일반 수리, k: 기타작업만(환산 대상)}
+  let n = 0, k = 0;
+  (list || []).forEach(e => { if(_etcOnlyConv(e)) k++; else n++; });
+  return { n, k };
+}
+function _repCntBy(list) {   // {이름: 실적 건수} — 사람별, 달별로 기타작업만 3건마다 1건 (나머지는 버림)
+  const g = {}, out = {};
+  (list || []).forEach(e => {
+    const w = String(e.worker || '').split('::')[0], key = w + '|' + toLocalDay(e.date).slice(0, 7);
+    const o = g[key] || (g[key] = { w, n: 0, k: 0 });
+    if(_etcOnlyConv(e)) o.k++; else o.n++;
+  });
+  Object.values(g).forEach(o => { out[o.w] = (out[o.w] || 0) + o.n + Math.floor(o.k / 3); });
+  return out;
+}
+// daily = 하루(또는 일평균) 단위: 기타작업만 1건 = 1/3건 (소수). 아니면 달 합계 규칙(사람별, 달별 버림)
+function _repCount(list, daily) {
+  if(daily) { const s = _repSplit(list); return s.n + s.k / 3; }
+  return Object.values(_repCntBy(list)).reduce((a, b) => a + b, 0);
+}
+const _repFmt = v => fmt(Math.round(v * 10) / 10);   // 소수 한 자리까지 (7.3)
 
 /* JSONP (GET) */
 /* ⭐ v2.34: 자동 동기화 일시 정지 메커니즘
@@ -11280,7 +11312,7 @@ function _grWeeklySeries(n, maxWeeks = 260) {
     if(from > to) continue;   // 이번 주에 '끝난 날'이 아직 없으면 (월요일 등) 그 주는 표시하지 않음
     const biz = _grBizDays(from, to);
     const toX = new Date(to); toX.setDate(toX.getDate() + 1);
-    const cnt = mine.filter(e => { const t = new Date(e.date); return t >= from && t < toX; }).length;
+    const cnt = _repCount(mine.filter(e => { const t = new Date(e.date); return t >= from && t < toX; }), true);   // v3.66: 일평균용이라 기타작업만 = 1/3건
     // ⭐ v2.81b: 파트장 대행일은 수리를 안 하는 게 정상 → 분모(영업일)에서 제외 + 그래프에 👑 표기
     // ⭐ v2.95a 마스터 방침: 성장분석 그래프는 휴가를 '참작' — 휴가일(연차 1 · 반차 0.5)을 분모에서
     //   빼서 휴가 낀 주의 일평균이 꺾여 보이지 않게 한다. (이달의 엔지니어 점수는 반대로 무보정)
@@ -11531,7 +11563,7 @@ function _grSvg(weeks) {
     const m = w.from.getMonth();
     if(m !== lastM) { ticks += `<text x="${x(i).toFixed(1)}" y="${H - 4}" font-size="9" fill="#94a3b8" text-anchor="middle">${m + 1}월</text>`; lastM = m; }
   });
-  const dots = weeks.map((w, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(w.daily).toFixed(1)}" r="${w.live ? '3.2' : '2.6'}" ${w.live ? 'fill="var(--surface,#fff)" stroke="var(--accent,#6366f1)" stroke-width="1.6" stroke-dasharray="2,1.5"' : 'fill="var(--accent,#6366f1)"'}><title>${w.from.getMonth() + 1}/${w.from.getDate()} 주${w.live ? ' (진행 중 — 어제까지 집계)' : ''} — 수리 등록 ${w.cnt}건 / 영업일 ${w.biz}일${w.act ? ` (파트장 대행 ${w.act}일 제외)` : ''} = 일 ${w.daily.toFixed(1)}건 (주간 목표 일 ${w.target}건)</title></circle>`
+  const dots = weeks.map((w, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(w.daily).toFixed(1)}" r="${w.live ? '3.2' : '2.6'}" ${w.live ? 'fill="var(--surface,#fff)" stroke="var(--accent,#6366f1)" stroke-width="1.6" stroke-dasharray="2,1.5"' : 'fill="var(--accent,#6366f1)"'}><title>${w.from.getMonth() + 1}/${w.from.getDate()} 주${w.live ? ' (진행 중 — 어제까지 집계)' : ''} — 수리 등록 ${_repFmt(w.cnt)}건 / 영업일 ${w.biz}일${w.act ? ` (파트장 대행 ${w.act}일 제외)` : ''} = 일 ${w.daily.toFixed(1)}건 (주간 목표 일 ${w.target}건)</title></circle>`
     + (w.act ? `<text x="${x(i).toFixed(1)}" y="${(y(w.daily) - 7).toFixed(1)}" font-size="9" text-anchor="middle">👑</text>` : '')
     + (w.vac ? `<text x="${x(i).toFixed(1)}" y="${(y(w.daily) - (w.act ? 17 : 7)).toFixed(1)}" font-size="9" text-anchor="middle">🏖</text>` : '')).join('');
   const grid = [0.33, 0.66, 1].map(f => {
@@ -11597,7 +11629,7 @@ function _awardKingsHtml(mv, rows) {
         <td style="text-align:right;color:var(--text2);">${fmt(r.exc)}건</td>
         <td style="text-align:right;">${r.rate !== null ? `${r.rate.toFixed(1)}% <span style="font-size:10px;color:var(--text3);">(${fmt(r.q.ins)}건)</span>` : `<span style="color:var(--text3);font-size:11px;">표본 부족 (${fmt(r.q.ins)}건)</span>`}</td>
       </tr>`).join('')}</tbody></table></div>
-    <div style="padding:10px 16px;font-size:10.5px;color:var(--text3);border-top:1px solid var(--border);line-height:1.6;">순위는 수리 등록 건수 순. 수리왕 = 그 달 수리 등록 건수가 가장 많은 사람(같으면 불합격률이 낮은 사람, 그다음 검수 건수가 많은 사람). 품질왕 = 검수 불합격률이 가장 낮은 사람(검수 10건 이상만, 같으면 검수 건수가 많은 사람). 한 사람이 둘 다 받을 수 있음. 휴가와 대행일은 참고 표기만. 교품 처리는 참고 표기. 2026년 10월부터 이 방식(9월까지는 종합점 방식).</div>
+    <div style="padding:10px 16px;font-size:10.5px;color:var(--text3);border-top:1px solid var(--border);line-height:1.6;">순위는 수리 등록 건수 순.${mv >= ETC_ONLY_CONV_START.slice(0, 7) ? ' 기타작업만 있는 등록은 사람별로 3개당 1건으로 셈 (12월부터).' : ''} 수리왕 = 그 달 수리 등록 건수가 가장 많은 사람(같으면 불합격률이 낮은 사람, 그다음 검수 건수가 많은 사람). 품질왕 = 검수 불합격률이 가장 낮은 사람(검수 10건 이상만, 같으면 검수 건수가 많은 사람). 한 사람이 둘 다 받을 수 있음. 휴가와 대행일은 참고 표기만. 교품 처리는 참고 표기. 2026년 10월부터 이 방식(9월까지는 종합점 방식).</div>
   </div>`;
 }
 /* ⭐ v2.81: 이 달의 엔지니어 (포상 참고) — 수리 등록·실제 출고·품질을 투명한 공식으로 종합해
@@ -11762,10 +11794,10 @@ function _finGrowthHtml(team, _ovOf) {
       while(d <= end && monKeys.length < 36) { monKeys.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`); d = new Date(d.getFullYear(), d.getMonth() + 1, 1); } }
     const mstat = monKeys.map(m => {
       const mine = (entries || []).filter(e => String(e.worker || '').split('::')[0] === n && toLocalDay(e.date).startsWith(m));
-      return { m, cnt: mine.length, ship: agg.ship(n, m), exc: agg.exc(n, m), rev: mine.reduce((s, e) => s + (Number(e.total) || 0), 0) };
+      return { m, cnt: _repCount(mine), ship: agg.ship(n, m), exc: agg.exc(n, m), rev: mine.reduce((s, e) => s + (Number(e.total) || 0), 0) };
     });
     const defs = agg.defects(n);
-    const totalAll = (entries || []).filter(e => String(e.worker || '').split('::')[0] === n).length;
+    const totalAll = _repCount((entries || []).filter(e => String(e.worker || '').split('::')[0] === n));   // v3.66
     return `<div style="border:1px solid var(--border);border-radius:12px;padding:14px 16px;">
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
         <span style="font-size:14px;font-weight:800;">${escapeHtml(n)}</span> ${tierBadge(tierMap[n] || '')}
@@ -12430,19 +12462,26 @@ function _finOverBonusData() {
     if(!n || n === MASTER_NAME || (roleMap || {})[n] === 'inspector') return;
     const ds = toLocalDay(e.date);
     if(!agg[ds.slice(0, 7)]) return;
-    (byDay[n + '|' + ds] = byDay[n + '|' + ds] || { n, ds, c: 0 }).c++;
+    (byDay[n + '|' + ds] = byDay[n + '|' + ds] || { n, ds, c: 0 }).c += _etcOnlyConv(e) ? 1 : 3;   // v3.66: 1/3건 단위로 셈 (기타작업만 = 1, 그 외 = 3)
   });
   const byWorker = {};   // ⭐ v3.00a: {'YYYY-MM': {이름: 초과건수}} — 엔지니어별 정산 표용
   Object.values(byDay).forEach(r => {
     let tgt = 0;
     try { tgt = getPersonalDailyTarget(r.n, new Date(r.ds + 'T09:00:00'), { partVacNormal: true }) || 0; } catch(e) {}   // v3.62c: 반차 날도 13번째부터 초과 (민규님 결정 2026-12-01)
     if(tgt <= 0) return;   // 목표 면제일(연차 등)은 초과 집계에서 제외
-    const over = Math.max(0, r.c - tgt);
+    const over = Math.max(0, r.c - Math.round(tgt * 3));   // 1/3건 단위
     if(over > 0) {
       const mk = r.ds.slice(0, 7);
-      agg[mk].over += over;
       (byWorker[mk] = byWorker[mk] || {})[r.n] = (byWorker[mk][r.n] || 0) + over;
     }
+  });
+  // v3.66: 달 합계 = 사람별로 그 달 초과분(1/3건 단위 합)을 건으로 바꾸고 나머지 버림 — 수당은 정수 건만
+  Object.entries(byWorker).forEach(([mk, m]) => {
+    Object.keys(m).forEach(n => {
+      m[n] = Math.floor(m[n] / 3);
+      if(m[n] > 0) agg[mk].over += m[n]; else delete m[n];
+    });
+    if(!Object.keys(m).length) delete byWorker[mk];   // 다 버려지면 그 달도 지움 ('초과 없음' 표시)
   });
   return { months, agg, byWorker };
 }
@@ -12614,7 +12653,7 @@ function _finOverBonusHtml() {
   }).join('');
   return `<div id="fob-wrap"><div class="card" style="padding:0;margin-bottom:14px;">
     <div style="padding:12px 16px;font-size:13px;font-weight:700;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-      💪 초과건 수당 설계 <span style="font-size:11px;color:var(--text3);font-weight:400;">· 개인 일일 목표를 넘긴 수리 1건당 지급액 — 고정가 추천</span>
+      💪 초과건 수당 설계 <span style="font-size:11px;color:var(--text3);font-weight:400;">· 개인 일일 목표를 넘긴 수리 1건당 지급액 — 고정가 추천<br>기타작업만 있는 등록은 3개당 1건으로 셈 (12월부터), 그 달 초과분을 합쳐 1건 아래는 버림</span>
       <span style="margin-left:auto;display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text2);">건당
         <input type="number" value="${amt}" step="500" min="0" onchange="_fobSet(this.value)" style="width:76px;height:28px;text-align:right;padding:0 6px;border:1px solid var(--border2);border-radius:var(--radius-sm);background:var(--surface);color:var(--text);font-weight:800;">원
       </span>
@@ -15126,20 +15165,20 @@ function buildEngTrendHtml() {
     if(isNaN(start.getTime())) return null;
 
     // 각 수리건의 입사 주차 카운트
-    const weekCounts = {};
+    const weekCounts = {}, inWeeks = [];   // v3.66: weekCounts는 1/3건 단위 정수 (기타작업만 = 1, 그 외 = 3)
     let maxWeek = 0;
     all.filter(e => e.worker === w).forEach(e => {
       const wk = tenureWeek(w, new Date(toLocalDay(e.date) + 'T00:00:00'));
-      if(wk && wk >= 1) { weekCounts[wk] = (weekCounts[wk]||0)+1; if(wk>maxWeek) maxWeek = wk; }
+      if(wk && wk >= 1) { weekCounts[wk] = (weekCounts[wk]||0) + (_etcOnlyConv(e) ? 1 : 3); inWeeks.push(e); if(wk>maxWeek) maxWeek = wk; }
     });
-    const total = Object.values(weekCounts).reduce((a,b)=>a+b,0);
-    if(total === 0) return null;               // 실적 없으면 스킵
+    if(!inWeeks.length) return null;           // 실적 없으면 스킵
+    const total = _repCount(inWeeks);          // 누적은 달 합계 규칙 (기타작업만 사람별 달마다 3개 = 1건)
 
     // 현재 몇 주차인지
     const curWeek = tenureWeek(w, new Date()) || maxWeek;
     const upto = Math.max(maxWeek, Math.min(curWeek, 16));   // 최대 16주까지 표시
     const weeks = [];
-    for(let k=1; k<=upto; k++) weeks.push({ wk:k, cnt: weekCounts[k]||0 });
+    for(let k=1; k<=upto; k++) weeks.push({ wk:k, cnt: (weekCounts[k]||0) / 3 });
 
     const maxV = Math.max(1, ...weeks.map(x=>x.cnt));
     const c = colors[wi % colors.length];
@@ -15152,14 +15191,14 @@ function buildEngTrendHtml() {
       const bh = plotH * (x.cnt / maxV);
       const bx = padL + i*bw + bw*0.15;
       const by = padT + plotH - bh;
-      const lbl = x.cnt>0 ? `<text x="${bx+bw*0.35}" y="${by-3}" text-anchor="middle" font-size="9" fill="var(--text2)">${x.cnt}</text>` : '';
+      const lbl = x.cnt>0 ? `<text x="${bx+bw*0.35}" y="${by-3}" text-anchor="middle" font-size="9" fill="var(--text2)">${_repFmt(x.cnt)}</text>` : '';
       return `<rect x="${bx}" y="${by}" width="${bw*0.7}" height="${bh}" rx="2" fill="${c}"/>${lbl}
         <text x="${bx+bw*0.35}" y="${H-8}" text-anchor="middle" font-size="8.5" fill="var(--text3)">${x.wk}주</text>`;
     }).join('');
     // 기준선 라벨
     const grid = `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT+plotH}" stroke="var(--border)" stroke-width="1"/>
       <line x1="${padL}" y1="${padT+plotH}" x2="${W-padR}" y2="${padT+plotH}" stroke="var(--border)" stroke-width="1"/>
-      <text x="${padL-5}" y="${padT+5}" text-anchor="end" font-size="9" fill="var(--text3)">${maxV}</text>`;
+      <text x="${padL-5}" y="${padT+5}" text-anchor="end" font-size="9" fill="var(--text3)">${_repFmt(maxV)}</text>`;
 
     // 추세: 최근 절반 평균 vs 앞 절반 평균
     const half = Math.floor(weeks.length/2);
@@ -15561,12 +15600,7 @@ function _awardsCardForMyDash() {
     if(isAdmin && window._awardsMv && /^\d{4}-\d{2}$/.test(window._awardsMv) && window._awardsMv < curMv) mv = window._awardsMv;
     const team = (workers || []).filter(n => n !== MASTER_NAME && isActiveWorker(n));
     const _ov = n => (tierMap[n] === LEAD_TIER() || (roleMap[n] || 'engineer') === 'inspector') ? 'indirect' : 'direct';
-    const cntBy = {};
-    (entries || []).forEach(e => {
-      if(!toLocalDay(e.date).startsWith(mv)) return;
-      const w = String(e.worker || '').split('::')[0];
-      cntBy[w] = (cntBy[w] || 0) + 1;
-    });
+    const cntBy = _repCntBy((entries || []).filter(e => toLocalDay(e.date).startsWith(mv)));   // v3.66: 기타작업만 3개 = 1건
     const inner = _finAwardsHtml(mv, team, _ov, _grAggregates(), cntBy);
     if(!inner) return '';
     if(!isAdmin) return `<div id="awards-wrap">${inner}</div>`;
@@ -15748,7 +15782,8 @@ async function renderMyDash() {
     const dk = toLocalDay(e.date);
     return dk >= wsKey && dk <= todayKey;
   });
-  const weekDone = weekEntries.length;
+  const weekDone = _repCount(weekEntries, true);   // v3.66: 기타작업만 = 1/3건 (일 목표 × 일수와 비교)
+  const todayDone = _repCount(todayEntries, true);
   // 이번 주 전체 평일 수(월~금) & 오늘까지 경과 평일 수
   const weekWorkdaysFull = await countWorkdays(weekStart, weekFri);
   const weekWorkdaysSoFar = await countWorkdays(weekStart, now);
@@ -15863,8 +15898,8 @@ async function renderMyDash() {
       <div style="${cardBaseClickable}" onclick="gotoTab('summary')" onmouseover="this.style.transform='translateY(-2px)';this.style.boxShadow='var(--shadow-lg,0 8px 24px rgba(0,0,0,.08))';" onmouseout="this.style.transform='';this.style.boxShadow='var(--shadow)';">
         <div style="${iconStyle}">🔧</div>
         <div style="${labelStyle}">오늘 처리 건수</div>
-        <div style="${valStyle}">${todayEntries.length}<span style="font-size:16px;color:var(--text2);font-weight:500;"> / ${dailyTarget}건</span></div>
-        <div style="${subStyle}">공임비 ${fmt(todayRev)}원 · 오늘 목표 ${dailyTarget}건${todayEntries.length>=dailyTarget?' ✅ 달성!':''}</div>
+        <div style="${valStyle}">${_repFmt(todayDone)}<span style="font-size:16px;color:var(--text2);font-weight:500;"> / ${dailyTarget}건</span></div>
+        <div style="${subStyle}">공임비 ${fmt(todayRev)}원 · 오늘 목표 ${dailyTarget}건${todayDone>=dailyTarget?' ✅ 달성!':''}${_repSplit(todayEntries).k ? `<br>기타작업만 ${fmt(_repSplit(todayEntries).k)}개는 3개당 1건으로 셈` : ''}</div>
       </div>
 
       <!-- 2. 이번 주 목표 달성률 (수리 등록 기준, 주차별) -->
@@ -15873,7 +15908,7 @@ async function renderMyDash() {
         <div style="${iconStyle}">🎓</div>
         <div style="${labelStyle}">이번 주 실적 <span style="font-size:9px;color:#7c3aed;font-weight:700;">(교육 중 · 목표 면제)</span></div>
         <div style="display:flex;align-items:baseline;gap:6px;">
-          <span style="font-size:32px;font-weight:700;letter-spacing:-1px;color:#7c3aed;line-height:1.1;">${weekDone}</span>
+          <span style="font-size:32px;font-weight:700;letter-spacing:-1px;color:#7c3aed;line-height:1.1;">${_repFmt(weekDone)}</span>
           <span style="font-size:16px;color:var(--text2);font-weight:500;">건</span>
         </div>
         <div style="${subStyle}">신입 교육 기간이라 목표가 면제돼요. 처리한 건은 그대로 집계됩니다 👍</div>
@@ -15889,7 +15924,7 @@ async function renderMyDash() {
         <div style="margin-top:10px;height:6px;background:var(--surface2);border-radius:3px;overflow:hidden;">
           <div style="height:100%;width:${pctClamp}%;background:${pctColor};transition:width .4s;"></div>
         </div>
-        <div style="${subStyle}">${weekTargetFull ? `이번 주 ${weekDone}건 / 목표 ${weekTargetFull}건 · 오늘까지 페이스 ${pacePct}%` : '목표 미설정'}</div>
+        <div style="${subStyle}">${weekTargetFull ? `이번 주 ${_repFmt(weekDone)}건 / 목표 ${weekTargetFull}건 · 오늘까지 페이스 ${pacePct}%` : '목표 미설정'}</div>
       </div>
       `}
       <!-- 3. 검수대기 건 (에이징 끝났는데 아직 안 누른 건) -->
@@ -17035,7 +17070,7 @@ function calcMissForDay(name, dayStr) {
   const refD = new Date(dayStr + 'T00:00:00');
   const target = getPersonalDailyTarget(name, refD);
   if(!target || target <= 0) return null;          // 목표 없는 사람(관리자·교육중·QC) 제외
-  const done = entries.filter(e => e.worker === name && toLocalDay(e.date) === dayStr).length;
+  const done = _repCount(entries.filter(e => e.worker === name && toLocalDay(e.date) === dayStr), true);   // v3.66: 기타작업만 = 1/3건
   // ⭐ v2.70o: 교품 8:1 환산 포함 (2026-07-21~09-30 정책 기간만) — 교품 8건 = 수리 1건으로 달성 인정
   // ⭐ v2.90: 10월부터 환산 중단 — 기간 밖 교품은 달성 계산에 반영 안 함
   let excCnt = 0, excConv = 0;
@@ -17045,7 +17080,8 @@ function calcMissForDay(name, dayStr) {
   }
   const doneTotal = done + excConv;
   if(doneTotal >= target) return null;             // 달성 → 미달 아님
-  return { target, done: doneTotal, doneRepair: done, exc: excCnt, short: target - doneTotal };
+  const _r1 = v => Math.round(v * 10) / 10;   // v3.66: 1/3건 때문에 소수 한 자리
+  return { target, done: _r1(doneTotal), doneRepair: _r1(done), exc: excCnt, short: _r1(target - doneTotal) };
 }
 const EXC_CONV_START = '2026-07-21';   // ⭐ v2.70o: 교품 8:1 환산 정책 시작일 (월별 마감과 동일)
 const EXC_CONV_END = '2026-10-01';     // ⭐ v2.90: 환산 정책 종료 — 이 날짜부터의 교품은 환산 안 함 (7/21~9/30 기록은 유지)
@@ -17099,6 +17135,7 @@ function calcMissDaysForMonth(name, monthVal) {
     }
     d.setDate(d.getDate() + 1);
   }
+  res.miss = Math.round(res.miss * 10) / 10; res.noticed = Math.round(res.noticed * 10) / 10;   // v3.66: 0.3 + 0.7 같은 소수 합 오차
   return res;
 }
 
@@ -17429,8 +17466,10 @@ async function renderSummary() {
   // T1 작업도 KPI 분자(list.length)에는 모두 포함됨
   const targetedWorkers = activeWorkers.filter(w => personalTarget(w) > 0);
   const reached = targetedWorkers.filter(w => 
-    list.filter(e=>e.worker===w).length >= personalTarget(w)
+    _repCount(list.filter(e=>e.worker===w), true) >= personalTarget(w)   // v3.66: 기타작업만 = 1/3건
   ).length;
+  const _dayDone = _repCount(list, true);
+  const _daySplit = _repSplit(list);
   const d = new Date(sel+'T00:00:00'), y = d.getFullYear(), m = d.getMonth()+1;
   const monthKey = `${y}-${String(m).padStart(2,'0')}`;
   const monthKPI = kpiMap[monthKey] || 0;
@@ -17438,7 +17477,7 @@ async function renderSummary() {
 
   // 총 목표 = 모든 활동중 작업자의 개인 목표 합
   const totalTarget = activeWorkers.reduce((s, w) => s + personalTarget(w), 0);
-  const progressColor = totalTarget > 0 ? (list.length >= totalTarget ? 'var(--green)' : 'var(--red)') : 'var(--text2)';
+  const progressColor = totalTarget > 0 ? (_dayDone >= totalTarget ? 'var(--green)' : 'var(--red)') : 'var(--text2)';
   // ⭐ v2.68b: 주간 교품 환산 카드 (일일 현황 상단)
   (function() {
     let box = document.getElementById('summary-exc-conv');
@@ -17487,8 +17526,9 @@ async function renderSummary() {
       <div style="display:flex;align-items:baseline;gap:6px;margin:4px 0;">
         <span style="font-size:14px;color:var(--text2);font-weight:500;">${totalTarget > 0 ? fmt(totalTarget)+'건 목표' : 'KPI 미설정'}</span>
       </div>
-      <div style="font-size:28px;font-weight:700;color:${progressColor};">${list.length}<span style="font-size:16px;color:var(--text2);font-weight:400;"> / ${totalTarget > 0 ? totalTarget : '?'}건</span></div>
+      <div style="font-size:28px;font-weight:700;color:${progressColor};">${_repFmt(_dayDone)}<span style="font-size:16px;color:var(--text2);font-weight:400;"> / ${totalTarget > 0 ? totalTarget : '?'}건</span></div>
       <div class="stat-sub">${totalTarget > 0 ? `합계 ${fmt(totalTarget)}건 (목표 ${targetedWorkers.length}명, 전체 ${activeWorkers.length}명)` : ''}</div>
+      ${_daySplit.k ? `<div class="stat-sub">수리 ${fmt(_daySplit.n)}건, 기타작업만 ${fmt(_daySplit.k)}개 (3개당 1건 = ${_repFmt(_daySplit.k / 3)}건)<br>날마다 1/3건씩 소수로 셈, 달 합계는 사람별로 3개마다 1건이라 날짜 합과 1건 안쪽으로 다를 수 있어요</div>` : ''}
     </div>
     <div class="stat-card"><div class="stat-label">전체 공임비 합계</div>
       <div class="stat-val" style="font-size:20px;">${fmt(rev)}<span style="font-size:14px;color:var(--text2);">원</span></div></div>
@@ -17504,8 +17544,8 @@ async function renderSummary() {
   const sortedWorkers = [...workers].sort((a, b) => {
     if(a === currentUser) return -1;
     if(b === currentUser) return 1;
-    const ca = list.filter(e=>e.worker===a).length;
-    const cb = list.filter(e=>e.worker===b).length;
+    const ca = _repCount(list.filter(e=>e.worker===a), true);
+    const cb = _repCount(list.filter(e=>e.worker===b), true);
     return cb - ca;
   });
 
@@ -17520,7 +17560,8 @@ async function renderSummary() {
   we.innerHTML = activeToday.map(w=>{
     const wlAll = list.filter(e=>e.worker===w);   // 통계용 (전체)
     const wl = wlAll.filter(matchSq);              // 표시용 (검색 필터)
-    const cnt = wlAll.length, wrev = wlAll.reduce((s,e)=>s+Number(e.total),0);
+    const cnt = _repCount(wlAll, true), wrev = wlAll.reduce((s,e)=>s+Number(e.total),0);   // v3.66: 기타작업만 = 1/3건
+    const _ws = _repSplit(wlAll), cntTxt = _repFmt(cnt);
     // 작업자 본인 목표 (교육중=면제, 입사 주차 기준)
     const target = getPersonalDailyTarget(w, refD);
     const diff = target ? cnt - target : 0;
@@ -17537,8 +17578,8 @@ async function renderSummary() {
     else if(mentoringMap[w]){bc='badge-blue';bt='🎓 교육 중';pc='prog-ok';blockAccent='#7c3aed';blockStyle='';}
     else if(!target && tierMap[w]===LEAD_TIER()){bc='badge-blue';bt='👥 관리 전담';pc='prog-ok';blockAccent='var(--border)';blockStyle='';}   // ⭐ v2.79q: T3 = 사람 관리 역할
     else if(!target){bc='badge-blue';bt='학습 중';pc='prog-ok';blockAccent='var(--border)';blockStyle='';}
-    else if(diff>0){bc='badge-over';bt=`⭐ ${diff}건 초과`;pc='prog-over';blockAccent='#6366f1';blockStyle='box-shadow:0 0 0 2px #6366f1,0 4px 16px rgba(99,102,241,.18);';}
-    else if(diff<0){bc='badge-under';bt=`${Math.abs(diff)}건 미달`;pc='prog-under';blockAccent='var(--red)';blockStyle='box-shadow:0 0 0 2px var(--red);';}
+    else if(diff>0){bc='badge-over';bt=`⭐ ${_repFmt(diff)}건 초과`;pc='prog-over';blockAccent='#6366f1';blockStyle='box-shadow:0 0 0 2px #6366f1,0 4px 16px rgba(99,102,241,.18);';}
+    else if(diff<0){bc='badge-under';bt=`${_repFmt(Math.abs(diff))}건 미달`;pc='prog-under';blockAccent='var(--red)';blockStyle='box-shadow:0 0 0 2px var(--red);';}
     else{bc='badge-ok';bt='✓ 목표 달성';pc='prog-ok';blockAccent='var(--accent)';blockStyle='box-shadow:0 0 0 2px var(--accent);';}
     const blockId = 'wb-'+w.replace(/\s/g,'_');
     const tbl = wl.length
@@ -17568,10 +17609,10 @@ async function renderSummary() {
           </div>
         </div>
         <div class="worker-block-meta">
-          <span style="font-size:13px;color:var(--text2);">${acting ? `${cnt}건 · 목표 면제`
-            : _vt ? `${cnt}건`
-            : !target ? `${cnt}건`
-            : `${cnt} / ${target}건`}</span>
+          <span style="font-size:13px;color:var(--text2);">${acting ? `${cntTxt}건 · 목표 면제`
+            : _vt ? `${cntTxt}건`
+            : !target ? `${cntTxt}건`
+            : `${cntTxt} / ${target}건`}${_ws.k ? `<span style="display:block;font-size:11px;color:var(--text3);line-height:1.5;">수리 ${fmt(_ws.n)}건<br>기타작업만 ${fmt(_ws.k)}개 (3개당 1건 = ${_repFmt(_ws.k / 3)}건)</span>` : ''}</span>
           <span class="badge ${bc}">${bt}</span>
           ${(canBeActing(w) && (isMe || isAdmin)) ? `<button class="btn btn-sm" onclick="event.stopPropagation();toggleActingDay('${escapeJs(w)}','${sel}')" title="${acting ? '이 날 파트장 대행 해제' : '파트장 휴무 — 이 날 파트장 대행 (수리 목표 면제 · 기록에 남음)'}" style="height:26px;padding:0 9px;font-size:11px;font-weight:700;${acting ? 'border-color:#d97706;color:#d97706;background:#fff7ed;' : ''}">👑 대행${acting ? ' 해제' : ''}</button>` : ''}
           ${(isMe || isAdmin) ? (() => { const _vacOn = isVacationDay(w, sel); return `<button class="btn btn-sm" onclick="event.stopPropagation();toggleVacationDay('${escapeJs(w)}','${sel}')" title="${_vacOn ? '이 날 휴가 기록 해제' : '이 날을 휴가(연차)로 기록 — 수리 목표 면제 · 미달 미집계 (실적 집계 보정 없음)'}" style="height:26px;padding:0 9px;font-size:11px;font-weight:700;${_vacOn ? 'border-color:#0ea5e9;color:#0369a1;background:#e0f2fe;' : ''}">🏖 휴가${_vacOn ? ' 해제' : ''}</button>`; })() : ''}
@@ -18912,7 +18953,8 @@ async function renderHistory() {
   const subStats = kpiHtml ? '' : `<div style="display:flex;gap:12px;margin-bottom:16px;">
     <div class="stat-card" style="flex:1;padding:12px 16px;">
       <div class="stat-label">기간 수리 건수</div>
-      <div style="font-size:18px;font-weight:700;">${rangeList.length}<span style="font-size:13px;color:var(--text2);">건</span></div>
+      <div style="font-size:18px;font-weight:700;">${fmt(_repCount(rangeList))}<span style="font-size:13px;color:var(--text2);">건</span></div>
+      ${_repSplit(rangeList).k ? `<div style="font-size:11px;color:var(--text3);">목록 ${fmt(rangeList.length)}줄, 기타작업만 ${fmt(_repSplit(rangeList).k)}개는 사람별로 달마다 3개당 1건 (12월부터)</div>` : ''}
     </div>
     <div class="stat-card" style="flex:1;padding:12px 16px;">
       <div class="stat-label">기간 공임비 합계</div>
@@ -19370,12 +19412,7 @@ async function renderReport() {
   const allNames = new Set(workers.filter(isRepairEngineer));
   Object.keys(contribByWorker).forEach(n => allNames.add(n));
   // 엔지니어별 수리 등록(생성) 건수 — 그 달 본인이 등록한 건
-  const regCntByWorker = {};
-  monthEntries.forEach(e => {
-    const wn = String(e.worker||'').split('::')[0];
-    if(!wn) return;
-    regCntByWorker[wn] = (regCntByWorker[wn] || 0) + 1;
-  });
+  const regCntByWorker = _repCntBy(monthEntries);   // v3.66: 기타작업만 3개 = 1건
   // ⭐ v2.70o: 그 달 엔지니어별 교품 건수 (8:1 환산 — 환산분은 기여도 실적에 합산)
   // ⭐ v2.90: 환산은 정책 기간(7/21~9/30)의 교품만 — 10월부터는 기여도에 교품 미반영
   const excByWorker = {};
@@ -19620,7 +19657,7 @@ async function renderReport() {
     const _awOv = n => (tierMap[n] === LEAD_TIER() || (roleMap[n] || 'engineer') === 'inspector') ? 'indirect' : 'direct';
     const _awCnt = {};
     // v3.65a: 파트 필터(monthEntries는 _pfOn으로 걸러짐)와 무관하게 그 달 전체 등록 수 — 필터 켜면 수리왕이 틀리게 나오던 것 (페이블 검증)
-    entries.forEach(e => { if(!toLocalDay(e.date).startsWith(monthVal)) return; const w2 = String(e.worker || '').split('::')[0]; if(w2) _awCnt[w2] = (_awCnt[w2] || 0) + 1; });
+    Object.assign(_awCnt, _repCntBy(entries.filter(e => toLocalDay(e.date).startsWith(monthVal))));   // v3.66: 기타작업만 3개 = 1건
     const _awHtml = _finAwardsHtml(monthVal, _awTeam, _awOv, _grAggregates(), _awCnt);
     if(_awHtml) h += `<div style="margin-top:14px;">${_awHtml}</div>`;
   } catch(e) {}
@@ -19635,14 +19672,14 @@ function exportReportCSV() {
   const monthKPI = kpiMap[monthVal] || 0;
   const monthEntries = entries.filter(e => toLocalDay(e.date).startsWith(monthVal));
   const activeWorkers = workers.filter(isRepairEngineer);
-  const totalDone = monthEntries.length;
+  const totalDone = _repCount(monthEntries);   // v3.66: 기타작업만 3개 = 1건 (사람별 버림의 합)
   const totalRev = monthEntries.reduce((s,e)=>s+Number(e.total),0);
   const pct = monthKPI ? Math.min(100, Math.round(totalDone/monthKPI*100)) : 0;
 
   const hd = '엔지니어,수리건수,월목표,달성률(%),공임비합계(원)';
   const ls = activeWorkers.map(w => {
     const wEntries = monthEntries.filter(e=>e.worker===w);
-    const cnt = wEntries.length;
+    const cnt = _repCount(wEntries);
     const wrev = wEntries.reduce((s,e)=>s+Number(e.total),0);
     return `${w},${cnt},${monthKPI||'-'},${monthKPI?Math.round(cnt/(monthKPI/activeWorkers.length)*100)+'%':'-'},${wrev}`;
   });
@@ -19738,9 +19775,9 @@ async function renderKPIRecommend(listId = 'kpi-recommend-list') {
     const workDaySet = new Set();
     myEntries.forEach(e => { workDaySet.add(toLocalDay(e.date)); });
 
-    const totalDone = myEntries.length;
+    const totalDone = _repCount(myEntries);   // v3.66: 기타작업만 3개 = 1건 (달별 버림)
     const workDays = workDaySet.size;
-    const dailyAvg = workDays > 0 ? (totalDone / workDays) : 0;
+    const dailyAvg = workDays > 0 ? (_repCount(myEntries, true) / workDays) : 0;
     // ⭐ 입사일 기준 주차별 권장 1일 목표 (다음 달 1일 시점)
     const recDaily = tenureDailyTarget(name, nextMonth);
     const tw = tenureWeek(name, nextMonth);
@@ -19789,7 +19826,7 @@ async function renderKPIRecommend(listId = 'kpi-recommend-list') {
       <tbody>`;
 
   analyses.forEach(a => {
-    const hasData = a.totalShipped > 0;
+    const hasData = a.totalShipped > 0 || a.dailyAvg > 0;   // v3.66: 기타작업만 1~2개뿐인 달도 자료 있음으로
     const isStd = a.rampStatus.includes('표준');
     const isRamp = a.rampStatus.includes('적응 중');
     const statusColor = isStd ? '#16a34a' : (isRamp ? '#d97706' : 'var(--text3)');
@@ -19951,7 +19988,7 @@ function checkAchievements(list, dailyTarget, activeWorkers) {
     const myTarget = getPersonalDailyTarget(w, new Date(sel + 'T00:00:00'));
     if(myTarget <= 0) return; // 목표 없는 사람은 축하 제외
     const key = `${sel}_${w}`;
-    const cnt = list.filter(e=>e.worker===w).length;
+    const cnt = _repCount(list.filter(e=>e.worker===w), true);   // v3.66: 기타작업만 = 1/3건
     if(cnt >= myTarget && !alreadyCheered.has(key)) {
       alreadyCheered.add(key);
       newAchievers.push(w);
@@ -20172,8 +20209,8 @@ function renderWorkers() {
   }
 
   el.innerHTML = permNotice + visibleWorkers.map((w, _wi)=>{
-    const ct = entries.filter(e=>e.worker===w&&toLocalDay(e.date).startsWith(ts)).length;
-    const ca = entries.filter(e=>e.worker===w).length;
+    const ct = _repFmt(_repCount(entries.filter(e=>e.worker===w&&toLocalDay(e.date).startsWith(ts)), true));   // v3.66: 기타작업만 3개 = 1건
+    const ca = fmt(_repCount(entries.filter(e=>e.worker===w)));
     const tier = tierMap[w] || '';
     const part = partMap[w] || '';
     const canManage = canManageWorker(w);
