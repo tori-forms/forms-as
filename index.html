@@ -2392,7 +2392,7 @@ async function _passRenew() {
     const h = n && JSON.parse(localStorage.getItem('fa_pw_ok') || '{}')[n];
     if(!h) return;
     const r = await _pwServerCheck(n, h);   // pass가 오면 _pwServerCheck가 저장
-    if(r.has && !r.match) _pwLocalSave(n, '');   // 다른 곳에서 바뀐 비번 — 같은 틀린 해시로 계속 묻지 않게
+    if(!r.match) _pwLocalSave(n, '');   // 바뀌었거나 초기화된 비번 — 같은 해시로 계속 묻지 않게
   } catch(e) {}
 }
 const GH_DATA_MAX_AGE_MS = 20 * 60 * 1000;  // 발행이 이보다 오래 멈춰 있으면 GAS 폴백 (발행 고장 감지)
@@ -2956,7 +2956,13 @@ async function _decodeZEnvelope(obj) {
   return data;
 }
 
+// ⭐ v3.68a: 화면 상태를 통째로 덮어쓰는 저장 — 실제 데이터(스냅숏 포함)를 받기 전엔 막음 (로그인 명단만 있을 때 빈칸으로 덮는 사고 방지)
+const _WHOLE_SAVE_ACTIONS = { saveWorkers:1, saveKPI:1, saveWorkParts:1, savePriceSettings:1, saveStock:1, saveCompanyHolidays:1 };
 function gasCall(params) {
+  if(params && _WHOLE_SAVE_ACTIONS[params.action] && !window._dataLoaded) {
+    setTimeout(() => notify('데이터를 아직 못 받아서 저장하지 않았어요. 잠시 후 다시 해주세요.', 'error'), 50);   // 부른 쪽 실패 알림 뒤에 보이게
+    return Promise.reject(new Error('not-loaded'));
+  }
   const _auth = _passGet();
   if(_auth) params = { ...params, auth: _auth };   // ⭐ v3.68: 출입증 — 모든 요청에 (JSONP·fetch 두 경로 모두 이 params를 씀)
   // ⭐ v2.37: 호출 즉시 자동 동기화 정지 (응답 받기 전부터)
@@ -3191,14 +3197,13 @@ function buildLoginFromCache() {
     }
   } catch(e) {}
 }
-// ⭐ v3.68: 로그인 화면용 명단·비번 설정 여부 (데이터 없이). 이미 데이터(스냅숏 포함)가 있으면 그게 더 자세하므로 안 덮음
+// ⭐ v3.68: 로그인 화면용 명단·비번 설정 여부 (데이터 없이, 이름·티어·상태·역할만). 이미 데이터(스냅숏 포함)가 있으면 그게 더 자세하므로 안 덮음
 function _loadLoginInfo() {
   return gasCall({ action: 'loginInfo' }).then(r => {
     if(!r || r.ok !== true || !Array.isArray(r.workers) || window._dataLoaded || currentUser || ENGRAVE_MODE) return;
     __applyRawWorkers(r.workers);
     window.PASSWORD_MAP = Object.fromEntries((r.pwNames || []).map(n => [String(n).trim(), '1']));
-    buildLoginGrid(); buildAdminGrid(); buildQCGrid();
-    try { localStorage.setItem('fa_workers_v1', JSON.stringify(r.workers)); } catch(e) {}
+    buildLoginGrid(); buildAdminGrid(); buildQCGrid();   // fa_workers_v1엔 안 씀 — 그 캐시는 실제 데이터의 전체 명단만
   }).catch(() => {});
 }
 
@@ -4366,7 +4371,7 @@ function pwLoginStart(name, role) {
   document.getElementById('login-error').textContent = '';
 
   const isQC = (_pwLoginRole === 'qc');
-  document.getElementById('pw-login-title').textContent = isQC ? '🔍 QC 로그인' : '🔧 엔지니어 로그인';
+  document.getElementById('pw-login-title').textContent = isQC ? '🔍 QC 로그인' : _pwLoginRole === 'admin' ? '⚙️ 관리자 로그인' : '🔧 엔지니어 로그인';
   document.getElementById('pw-login-name').textContent = name + ' 님';
   const i1 = document.getElementById('pw-login-input1');
   const i2 = document.getElementById('pw-login-input2');
@@ -4389,6 +4394,7 @@ function pwLoginStart(name, role) {
 function pwLoginBack() {
   // 들어왔던 역할에 맞는 그리드로 복귀
   if(_pwLoginRole === 'qc') showLoginQC();
+  else if(_pwLoginRole === 'admin') showLoginAdmin();
   else showLoginEngineer();
 }
 
@@ -4607,11 +4613,8 @@ async function loginMaster() {
     ok = r.match;
     if(ok) _pwLocalSave(_selectedAdminName, h);
   } else {
-    // 비밀번호 미등록 관리자(서승주, 이권우): 빈 비번으로만 첫 진입 허용
-    if(pw === '') {
-      ok = true;
-      setTimeout(() => notify('⚠️ 비밀번호가 설정되지 않았습니다. 헤더의 🔑 버튼으로 설정해주세요.'), 800);
-    }
+    // ⭐ v3.68a: 비밀번호 미등록 관리자 — 빈 비번 입장 대신 첫 비번 설정으로 (설정해야 출입증이 나와 데이터가 보임)
+    (window.PASSWORD_MAP = window.PASSWORD_MAP || {})[_selectedAdminName] = ''; pwLoginStart(_selectedAdminName, 'admin'); return;
   }
 
   if(ok) {
@@ -11065,9 +11068,11 @@ function savePriceSettings() {
       // ⭐ v2.84c: 응답 유실 ≠ 저장 실패 — savePriceSettings는 멱등 재전송이라 서버엔 이미
       //   저장됐을 가능성이 높다. 시트를 직접 읽어 확정 결과를 통보 (허위 '실패' 알림 방지).
       console.error('[단가 저장] 전송 실패 — 서버 직접 확인:', err);
+      if(err && err.message === 'not-loaded') return;   // ⭐ v3.68a: 안 보냄 (알림은 gasCall)
       notifyPersist('⏳ 서버 응답이 늦어 단가 저장을 확인 중입니다...');
       try {
         const d = await gasCall({ action: 'load', fresh: 1 });
+        if(d && d.ok === false) { notify('⚠ 서버 확인을 못 했어요 — 잠시 후 새로고침해서 단가를 확인해주세요.', 'error'); return; }   // ⭐ v3.68a: 읽기 거절 = 확인 불가
         const ps = d && d.priceSettings;
         const _same = ps && ['pcb','panel','board','nonbat','nonbat_nc','battery','cover','etc','newProduct'].every(k =>
           Number(ps[k] ?? 0) === Number(settingsObj[k] ?? 0))
@@ -13560,7 +13565,7 @@ function init() {
   // ⭐ v2.59g: 창 여러 개 동시 오픈 시 로드가 서버에 한꺼번에 몰려 락에 줄서는 것 방지 —
   //   0~2초 랜덤 지터로 분산. 화면은 스냅샷으로 이미 떠 있어 체감 지연 없음.
   // ⭐ v3.68: 명단은 loginInfo로, 데이터는 출입증이 있을 때만. 출입증을 새로 받으면 _pwServerCheck가 동기화를 부름
-  _loadLoginInfo();
+  if(!window._dataLoaded) _loadLoginInfo();   // 스냅숏이 있으면 명단도 거기 있음
   if(_passGet()) setTimeout(()=>syncData(), 100 + Math.random()*1900);
   _passRenew();
   // 출고 날짜 기본값: 오늘
@@ -19930,13 +19935,15 @@ function deleteKPI(key) {
       await gasCall({action:'saveKPI', kpiData});
       // 삭제 후 서버에서 다시 확인
       const verify = await gasCall({action:'load', noShip:1, fresh:1});   // ⭐ v2.61a: 검증은 신선본 강제
-      const raw = verify.kpiMap || {};
-      kpiMap = {};
-      Object.entries(raw).forEach(([k,v])=>{
-        if(/^\d{4}-\d{2}$/.test(k)){ kpiMap[k]=v; return; }
-        const m2 = String(k).match(/(\d{4})-(\d{2})/);
-        if(m2) kpiMap[`${m2[1]}-${m2[2]}`]=v;
-      });
+      if(verify && verify.ok !== false) {   // ⭐ v3.68a: 서버가 읽기를 거절하면 확인 생략 (화면 값 유지)
+        const raw = verify.kpiMap || {};
+        kpiMap = {};
+        Object.entries(raw).forEach(([k,v])=>{
+          if(/^\d{4}-\d{2}$/.test(k)){ kpiMap[k]=v; return; }
+          const m2 = String(k).match(/(\d{4})-(\d{2})/);
+          if(m2) kpiMap[`${m2[1]}-${m2[2]}`]=v;
+        });
+      }
       renderKPIList('kpi-list'); renderKPIList('kpi-list2');  // ⭐ 양쪽 목록 모두 갱신 (관리자탭=kpi-list2)
       notify('삭제되었습니다.');
     } catch { notify('삭제 실패.','error'); }
@@ -20479,6 +20486,7 @@ async function saveWorkerPart(name, part) {
 async function _verifyWorkersSaved(sentRaw, name, roleExpected) {
   try {
     const d = await gasCall({ action: 'load', fresh: 1 });
+    if(d && d.ok === false) return null;   // ⭐ v3.68a: 서버가 읽기를 거절 — 확인 불가(실패 아님)
     const arr = d && (d.workers || d.rawWorkers);
     if(!Array.isArray(arr)) return false;
     if(arr.join('||') === sentRaw) return true;
@@ -20509,8 +20517,11 @@ async function saveWorkerRole(name, role) {
     notify(`${name}의 역할이 ${roleLabel}(으)로 변경되었습니다.`);
   } catch(err) {
     console.warn('[역할저장] 전송 실패 — 서버 시트 직접 확인', err);
+    if(err && err.message === 'not-loaded') { roleMap[name] = oldRole || 'engineer'; renderWorkers(); return; }   // ⭐ v3.68a: 안 보냄 (알림은 gasCall)
     notifyPersist('⏳ 서버 응답이 늦어 역할 저장을 확인 중입니다...');
-    if(await _verifyWorkersSaved(_swRaw, name, role || 'engineer')) {
+    const _v = await _verifyWorkersSaved(_swRaw, name, role || 'engineer');
+    if(_v === null) { renderWorkers(); notify('⚠ 서버 확인을 못 했어요 — 잠시 후 새로고침해서 역할을 확인해주세요.', 'error'); }
+    else if(_v) {
       _rememberWorkers(_swRaw);
       renderWorkers();
       notify(`${name}의 역할이 ${roleLabel}(으)로 변경되었습니다. (서버 확인 완료)`);
