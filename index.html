@@ -2381,19 +2381,36 @@ function _passSet(p, n) {
   try {
     const head = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(String(p).split('.')[0].replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))));
     localStorage.setItem('fa_pass', JSON.stringify({ p, n: String(n).trim(), e: Number(head.e) || 0 }));
+    window._passGoneShown = false;
   } catch(e) {}
 }
-// 없거나 3일 안 남았으면 이 기기에 저장된 비번 해시로 새로 받음 (실패는 조용히)
+// 없거나 3일 안 남았으면 새로 받음 (실패는 조용히). v3.68b: 아직 유효하면 출입증만으로(passRenew),
+//   아니면 이 기기에 저장된 비번 해시로 — 지금 사용자 → 출입증 이름 → 마지막 로그인 → 나머지. 실패하면 30분 쉼
 async function _passRenew() {
+  if(Date.now() < (window._passRenewWait || 0)) return;
   try {
     const o = JSON.parse(localStorage.getItem('fa_pass') || 'null');
     if(o && o.e - Date.now() > 3 * 86400000) return;
-    const n = (o && o.n) || localStorage.getItem('fa_last_user') || '';
-    const h = n && JSON.parse(localStorage.getItem('fa_pw_ok') || '{}')[n];
-    if(!h) return;
-    const r = await _pwServerCheck(n, h);   // pass가 오면 _pwServerCheck가 저장
-    if(!r.match) _pwLocalSave(n, '');   // 바뀌었거나 초기화된 비번 — 같은 해시로 계속 묻지 않게
+    if(o && o.p && o.e > Date.now()) {
+      try { const r = await gasCall({ action: 'passRenew' }); if(r && r.ok === true && r.pass) { _passSet(r.pass, o.n); return; } } catch(e) {}
+    }
+    const m = JSON.parse(localStorage.getItem('fa_pw_ok') || '{}');
+    const names = [currentUser, o && o.n, localStorage.getItem('fa_last_user'), ...Object.keys(m)]
+      .filter((n, i, a) => n && m[n] && a.indexOf(n) === i);
+    for(const n of names) {
+      try {
+        const r = await _pwServerCheck(n, m[n]);   // pass가 오면 _pwServerCheck가 저장
+        if(r.pass) return;
+        if(!r.match) _pwLocalSave(n, '');   // 바뀌었거나 초기화된 비번 — 같은 해시로 계속 묻지 않게
+      } catch(e) {}
+    }
   } catch(e) {}
+  window._passRenewWait = Date.now() + 30 * 60000;
+}
+// 로그인한 채로 출입증이 없어짐(만료·거절) — 데이터는 그대로 두고 다시 로그인 안내 (한 번만)
+function _passGone() {
+  setSyncStatus('error');
+  if(!window._passGoneShown) { window._passGoneShown = true; notifyPersist('로그인이 만료됐어요. 다시 로그인해 주세요.', 'error'); }
 }
 const GH_DATA_MAX_AGE_MS = 20 * 60 * 1000;  // 발행이 이보다 오래 멈춰 있으면 GAS 폴백 (발행 고장 감지)
 async function _loadFromGitHub(file) {
@@ -2406,10 +2423,9 @@ async function _loadFromGitHub(file) {
   if(window._ghSkipUntil && Date.now() < window._ghSkipUntil) throw new Error('gh cooldown');
   const pass = _passGet();
   if(!pass) throw new Error('no pass');
-  const bucket = Math.floor(Date.now() / 120000);   // 2분 버킷
-  const res = await fetch(DATA_BASE + '/d/' + file + '?t=' + bucket, { headers: { Authorization: 'Bearer ' + pass } });
+  // ⭐ v3.68b: 주소 고정 + no-store (주소가 2분마다 바뀌면 사전 확인 요청이 매번 새로 나감). 401이어도 출입증은 그대로 — GAS가 auth라고 할 때만 지움(gasCall)
+  const res = await fetch(DATA_BASE + '/d/' + file, { headers: { Authorization: 'Bearer ' + pass }, cache: 'no-store' });
   if(!res.ok) {
-    if(res.status === 401) { try { localStorage.removeItem('fa_pass'); } catch(e) {} }
     if(res.status === 429) {
       window._ghSkipUntil = Date.now() + 600000;   // 10분 쿨다운
       console.warn('[GitHub 채널] 429 요청 제한 — 10분간 GAS 직행');
@@ -2965,6 +2981,15 @@ function gasCall(params) {
   }
   const _auth = _passGet();
   if(_auth) params = { ...params, auth: _auth };   // ⭐ v3.68: 출입증 — 모든 요청에 (JSONP·fetch 두 경로 모두 이 params를 씀)
+  // ⭐ v3.68b: 서버가 출입증을 거절(auth)했거나 출입증 없이 null을 주면 응답이 아니라 실패로 — 출입증을 지우고 throw.
+  //   부르는 쪽은 실패를 '확인 못 함'으로 다루므로 빈 데이터·'삭제됨' 등으로 오판하지 않음. savePassword의 auth는 '현재 비번 틀림'이라 제외
+  const _authDeny = r => {
+    if(r === null || (r && r.ok === false && r.error === 'auth' && !(params && params.action === 'savePassword'))) {
+      try { localStorage.removeItem('fa_pass'); } catch(e) {}
+      throw new Error('auth');
+    }
+    return r;
+  };
   // ⭐ v2.37: 호출 즉시 자동 동기화 정지 (응답 받기 전부터)
   // → await 동안 자동 동기화가 entries/inspections 갈아끼우는 경쟁 상태 방지
   if(params && params.action && _DATA_MUTATION_ACTIONS.has(params.action)) {
@@ -3016,7 +3041,8 @@ function gasCall(params) {
     // ⭐ v2.83: 서버(GAS)가 느려질 때(대량 처리·재빌드 구간) 타임아웃이 짧아 '연결 오류'가 뜨던 것 완화
     return _gasCallJsonp(reqParams, 45000)
       .catch(() => _gasCallJsonp(reqParams, 45000))
-      .catch(() => _tryFetch(30000));
+      .catch(() => _tryFetch(30000))
+      .then(_authDeny);
   }
   // ⭐ v2.60: mutation(읽기 외 모든 액션) 성공 시 백그라운드 warm 핑 —
   //   서버 캐시 재빌드를 사용자 로드가 아닌 이 핑이 전담. 결과는 기다리지 않음.
@@ -3056,9 +3082,10 @@ function gasCall(params) {
   const _busyRetry = (p, n) => p.then(r => (r && r.ok === false && r.error === 'busy-lock' && n < 8)
     ? new Promise(res => setTimeout(res, 1000 + Math.random() * 2000)).then(() => _busyRetry(_send(), n + 1))
     : r);
-  let _pMut = _busyRetry(_send(), 0);
+  let _pMut = _busyRetry(_send(), 0).then(_authDeny);
   if(!_WARM_READ_ACTIONS[_act]) {
-    _pMut.then(()=>_pingWarm(!!_WARM_SHIP_ACTIONS[_act])).catch(()=>{
+    _pMut.then(()=>_pingWarm(!!_WARM_SHIP_ACTIONS[_act])).catch(err=>{
+      if(err && err.message === 'auth') return;   // 실행 안 된 요청 — 재조정할 것 없음
       // ⭐ v2.62c: 응답 유실 시 재조정 — fresh(인라인 재빌드=락 5~10초)를 직접 돌리지 않는다.
       //   기존 방식은 연속 작업 시 "실패 → fresh 락 → 다음 변경 타임아웃 → 또 실패 → 또 fresh"의
       //   자기강화 루프를 만들었음. 대신 재빌드는 warm(백그라운드)에 위임하고,
@@ -3071,7 +3098,7 @@ function gasCall(params) {
 }
 
 const _WARM_READ_ACTIONS = { load:1, loadShipLog:1, getMissReason:1, getMissReasons:1, getMissReasonsRange:1, getEntryDetail:1, warm:1,
-  pwCheck:1, getFinance:1, setFinPin:1, loginInfo:1 };   // ⭐ v3.24: 로그인·2차 암호 확인 (데이터 버전 안 바꿈) · v3.68 loginInfo
+  pwCheck:1, getFinance:1, setFinPin:1, loginInfo:1, passRenew:1 };   // ⭐ v3.24: 로그인·2차 암호 확인 (데이터 버전 안 바꿈) · v3.68 loginInfo · v3.68b passRenew
 const _WARM_SHIP_ACTIONS = { addShipLog:1, addShipLogBulk:1, deleteShipLog:1, bulkDeleteShipLog:1, updateShipSerial:1 };
 function _pingWarm(ship) {
   if(ship) _pingWarm._ship = true;   // ⭐ v2.61d: 출고 관련 변경 누적 표시 — 디바운스로 미뤄져도 반영
@@ -3199,6 +3226,7 @@ function buildLoginFromCache() {
 }
 // ⭐ v3.68: 로그인 화면용 명단·비번 설정 여부 (데이터 없이, 이름·티어·상태·역할만). 이미 데이터(스냅숏 포함)가 있으면 그게 더 자세하므로 안 덮음
 function _loadLoginInfo() {
+  if(ENGRAVE_MODE) return Promise.resolve();   // v3.68b: 각인 화면은 로그인 명단을 안 씀
   return gasCall({ action: 'loginInfo' }).then(r => {
     if(!r || r.ok !== true || !Array.isArray(r.workers) || window._dataLoaded || currentUser || ENGRAVE_MODE) return;
     __applyRawWorkers(r.workers);
@@ -3220,7 +3248,7 @@ async function ensureFreshStock(throttleMs = 90000) {
   try { updateStockFreshBadge('checking'); } catch(e) {}
   try {
     window._forceFreshLoad = true;
-    await syncData(true, true);
+    if(!(await syncData(true, true))) return false;   // v3.68b: 못 받았으면 '서버 기준 확인' 도장 안 찍음
     window._stockFreshCheckedAt = Date.now();
     try {
       // ⭐ v2.91: 부품 DOA는 메인 탭 — 열려 있으면 서버 확인 후 갱신
@@ -3260,7 +3288,10 @@ async function manualRefresh() {
   if(btn) { btn.disabled = true; btn.innerHTML = '⏳ 서버 조회 중...'; }
   try {
     window._forceFreshLoad = true;   // syncData가 GitHub 캐시 대신 서버 신선본(fresh) 직행
-    await syncData(true, true);      // silent — 진행/완료 표시는 이 함수가 직접
+    if(!(await syncData(true, true))) {   // silent — 진행/완료 표시는 이 함수가 직접. v3.68b: 못 받았으면 성공 알림 없음
+      if(_passGet()) notify('서버에서 최신 데이터를 받지 못했어요. 잠시 후 다시 해주세요.', 'error');
+      return;
+    }
     // 출고 이력도 서버에서 직접 (캐시 우회) — 이미 로드된 화면 갱신 포함
     try {
       const r = await gasCall({ action: 'loadShipLog' });
@@ -3291,7 +3322,10 @@ async function syncData(silent=false, force=false, _snapData=null) {
     console.log('[syncData] 자동 동기화 일시 정지 중, 건너뜀');
     return;
   }
-  if(!_isSnap && !_passGet()) return;   // ⭐ v3.68: 출입증 없으면 네트워크 읽기 안 함 (스냅숏 화면·로그인 화면 유지)
+  if(!_isSnap && !_passGet()) {   // ⭐ v3.68: 출입증 없으면 네트워크 읽기 안 함 (스냅숏 화면·로그인 화면 유지)
+    if(currentUser) _passGone();   // v3.68b: 로그인한 채면 '연결됨'으로 두지 않고 다시 로그인 안내
+    return false;
+  }
   _syncInProgress = true;
   setSyncStatus('loading');
   if(!silent) notifyPersist('데이터 불러오는 중...');
@@ -3315,6 +3349,7 @@ async function syncData(silent=false, force=false, _snapData=null) {
           data = await gasCall({action:'load', noShip:1});
           _srcFresh = true;
         } catch(e1) {
+          if(e1 && e1.message === 'auth') throw e1;   // 출입증 거절은 다시 보내도 같음
           // ⭐ timeout 등 1차 실패 시 1회 재시도 (데이터가 많아 가끔 느림)
           console.warn('[syncData] 1차 실패, 재시도:', e1 && e1.message);
           data = await gasCall({action:'load', noShip:1});
@@ -3322,8 +3357,7 @@ async function syncData(silent=false, force=false, _snapData=null) {
         }
       }
     }
-    if(!data || data.ok === false) {   // ⭐ v3.68: 서버 거절(auth 등)을 빈 데이터로 반영하지 않음
-      if(data && data.error === 'auth') { try { localStorage.removeItem('fa_pass'); } catch(e) {} }
+    if(!data || data.ok === false) {   // ⭐ v3.68: 서버 거절 등을 빈 데이터로 반영하지 않음 (auth 거절은 gasCall이 출입증을 지우고 throw)
       throw new Error('load ' + ((data && data.error) || 'empty'));
     }
     window._dataLoaded = true;  // ⭐ 데이터 1회 이상 로드 완료 (로그인 가드용)
@@ -3604,12 +3638,15 @@ async function syncData(silent=false, force=false, _snapData=null) {
         if(lbl) lbl.textContent = '선택된 관리자: ' + _selectedAdminName;
       }
     }
+    return true;   // v3.68b: 실제로 받아 반영했을 때만 true (새로고침·재고 확인이 성공 표시를 이것으로 판단)
   } catch (err) {
     console.error('[syncData] 서버 연결 실패:', err);
     console.error('[syncData] error message:', err?.message);
     console.error('[syncData] error stack:', err?.stack);
     setSyncStatus('error');
-    if(!silent) notify('서버 연결 실패. 인터넷을 확인하세요.','error');
+    if(err && err.message === 'auth' && currentUser) _passGone();
+    else if(!silent) notify('서버 연결 실패. 인터넷을 확인하세요.','error');
+    return false;
   } finally {
     // ⭐ v2.12: 동기화 완료 후 플래그 해제 (성공/실패 무관)
     _syncInProgress = false;
@@ -4240,7 +4277,7 @@ function buildLoginGrid() {
   // ⭐ v2.79r: 겸직(🔧+🔍) 배지 제거 — 엔지니어 로그인 화면은 이름+직급만 (배지 탓에 카드만 튀어 보임.
   //   겸직 여부는 QC 로그인 화면과 작업자 관리에서 확인)
   grid.innerHTML = list.map(w =>
-    `<button class="login-btn" onclick="pwLoginStart('${w}','engineer')">${w}${tierBadge(tierMap[w]||'')}</button>`
+    `<button class="login-btn" onclick="pwLoginStart('${escapeJs(w)}','engineer')">${escapeHtml(w)}${tierBadge(tierMap[w]||'')}</button>`
   ).join('');
 }
 
@@ -4260,7 +4297,7 @@ function buildQCGrid() {
     return;
   }
   grid.innerHTML = list.map(w => {
-    return `<button class="login-btn" onclick="pwLoginStart('${w}','qc')" style="border-color:#10b981;background:linear-gradient(135deg,rgba(16,185,129,0.08),rgba(16,185,129,0.03));">${w}<span style="display:inline-block;padding:2px 6px;border-radius:6px;background:#10b981;color:#fff;font-size:10px;font-weight:600;margin-left:4px;">🔍</span>${tierBadge(tierMap[w]||'')}</button>`;
+    return `<button class="login-btn" onclick="pwLoginStart('${escapeJs(w)}','qc')" style="border-color:#10b981;background:linear-gradient(135deg,rgba(16,185,129,0.08),rgba(16,185,129,0.03));">${escapeHtml(w)}<span style="display:inline-block;padding:2px 6px;border-radius:6px;background:#10b981;color:#fff;font-size:10px;font-weight:600;margin-left:4px;">🔍</span>${tierBadge(tierMap[w]||'')}</button>`;
   }).join('');
 }
 
@@ -4285,7 +4322,7 @@ function buildAdminGrid() {
   grid.innerHTML = sorted.map(name => {
     const tier = tierMap[name] || '';
     const tierBadgeHtml = tier ? tierBadge(tier) : '';
-    return `<button class="admin-name-btn" data-name="${name}" onclick="selectAdmin('${name}')">${name}${tierBadgeHtml}</button>`;
+    return `<button class="admin-name-btn" data-name="${escapeHtml(name)}" onclick="selectAdmin('${escapeJs(name)}')">${escapeHtml(name)}${tierBadgeHtml}</button>`;
   }).join('');
 }
 
@@ -14074,7 +14111,7 @@ function renderWorkerSel() {
       if(repairableWorkers.includes(cur)) sel.value = cur;
       sel.disabled = false;
     } else if(currentUser) {
-      sel.innerHTML = `<option value="${currentUser}">${currentUser}</option>`;
+      sel.innerHTML = `<option value="${escapeHtml(currentUser)}">${escapeHtml(currentUser)}</option>`;
       sel.value = currentUser;
       sel.disabled = true;
     } else {
@@ -14351,7 +14388,8 @@ async function _verifySavedEntry(id, serial, attempt) {
   let found = false;
   try {
     const r = await gasCall({ action: 'getEntryDetail', id });
-    found = !!(r && r.ok && r.detail);
+    if(!r || r.ok !== true) throw new Error('no answer');   // v3.68b: ok:true만 서버 답 — 나머지는 '확인 못 함'
+    found = !!r.detail;
   } catch(e) {
     if(n < 2) return _verifySavedEntry(id, serial, n + 1);
     return;   // 확인 자체가 계속 실패 — 기존 3분 보호/동기화 수렴에 맡김 (틀린 단정보다 침묵이 안전)
@@ -14379,7 +14417,7 @@ async function _verifyDeletedEntry(e, restore, ops, attempt) {
   let exists = null;
   try {
     const r = await gasCall({ action: 'getEntryDetail', id: e.id });
-    if(r && r.ok !== undefined) exists = !!r.detail;
+    if(r && r.ok === true) exists = !!r.detail;   // v3.68b: 오류 응답을 '삭제됨'으로 읽지 않게
   } catch(err) {}
   if(exists === null) {   // 확인 요청 자체가 실패 — 한 번 더, 그래도 안 되면 부팅 마커 회수가 정산
     if(n < 2) return _verifyDeletedEntry(e, restore, ops, n + 1);
@@ -14415,7 +14453,7 @@ async function _verifyEditedEntry(id, partsSafe, ctx, attempt) {
   let got = false, detail = null, _epv;
   try {
     const r = await gasCall({ action: 'getEntryDetail', id, reqId: ctx.logKey || '' });
-    if(r && r.ok !== undefined) { got = true; detail = r.detail; _epv = r.editPrev; }
+    if(r && r.ok === true) { got = true; detail = r.detail; _epv = r.editPrev; }
   } catch(e) {}
   if(!got) {
     if(n < 2) return _verifyEditedEntry(id, partsSafe, ctx, n + 1);
@@ -23266,7 +23304,7 @@ async function _pendQRecover() {
   for(const m of _pendQAll()) {
     if(Date.now() - (m.ts || 0) < 20000) continue;   // 진행 중인 건은 본 흐름이 처리
     if(!(stock || []).length) return;
-    let r; try { r = await gasCall({ action: 'getEntryDetail', id: m.id, reqId: m.kind === 'edit' ? m.logKey : '' }); if(!r || r.ok === undefined) continue; } catch(e) { continue; }
+    let r; try { r = await gasCall({ action: 'getEntryDetail', id: m.id, reqId: m.kind === 'edit' ? m.logKey : '' }); if(!r || r.ok !== true) continue; } catch(e) { continue; }
     // ⭐ v3.25: 수정은 '그 요청이 서버에서 실행됐는지'(요청 번호 기록)로 판단 — 내용 비교는 뒤이은 수정이 덮으면 놓쳤음
     const saved = m.kind === 'add' ? !!r.detail : !!r.editPrev;
     if(saved) { try { await _pendQRun(m.kind === 'edit' ? _pendQUsePrev(m, r.editPrev) : m); notifyPersist(`✅ ${m.serial || m.id} 이전 ${m.kind === 'add' ? '등록' : '수정'} 건의 부품 재고 정산을 마저 반영했습니다.`); } catch(e) {} }
