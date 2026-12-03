@@ -2373,7 +2373,7 @@ const GAS = 'https://script.google.com/macros/s/AKfycby4q1TNBU87K2LBDJAGrpBNlwBn
 //   저장소/브랜치가 다르면 아래 한 줄만 수정. GAS에 GITHUB_TOKEN 미설정이면 파일이 없어
 //   자동으로 GAS 폴백 경로를 타므로 배포 순서와 무관하게 안전.
 // ⭐ v3.68: 읽기 데이터는 데이터 서버(DATA_BASE)에서 출입증(pass)으로 받음. pass는 로그인 때 서버가 줌 → localStorage fa_pass {p, n, e}
-const DATA_BASE = 'https://data.test';
+const DATA_BASE = 'https://as-api.formskorea.workers.dev';
 function _passGet() {
   try { const o = JSON.parse(localStorage.getItem('fa_pass') || 'null'); return o && o.p && o.e > Date.now() ? o.p : ''; } catch(e) { return ''; }
 }
