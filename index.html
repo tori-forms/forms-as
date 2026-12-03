@@ -12945,11 +12945,10 @@ function renderEngravePage() {
   const allEntries = entries || [];
   const today = new Date();
 
-  // ⭐ v2.77: 각인 대상 = '에이징 24시간 경과 & 아직 에이징탭에 있는' 논배터리 건.
-  //   에이징이 끝나면 자동 등장 → 각인 후 검수대기로 넘기면 목록에서도 자동으로 사라짐.
-  //   (각인 목록 = 에이징탭의 '24시간 경과' 건과 1:1 — 별도 관리 불필요)
-  //   복사/건너뛰기하면 즉시 사라짐(기록 localStorage 영구). 재작업 후 에이징을 다시 돌아
-  //   24시간이 지나면 '재작업' 배지를 달고 재등장.
+  // ⭐ v3.68e: 각인 대상 = 에이징탭에 있는 논배터리 건 — 수리 등록 직후 바로 등장 (24시간 대기 없앰).
+  //   검수대기로 넘기면 목록에서도 자동으로 사라짐.
+  //   복사/건너뛰기하면 즉시 사라짐(기록 localStorage 영구). 검수 불합격 후 에이징탭에
+  //   다시 들어오면 '재작업' 배지를 달고 바로 재등장.
   const _insp = (typeof inspections !== 'undefined' && Array.isArray(inspections)) ? inspections : [];
   const _failById = {};        // entryId → true (불합격 이력 보유 = 재작업 배지)
   const _lastFailAt = {};      // entryId → 마지막 불합격 시각(ms) — 재등장 판정용
@@ -12960,15 +12959,9 @@ function renderEngravePage() {
     const t = new Date(i.inspectedAt || 0).getTime() || 0;
     if(t > (_lastFailAt[k] || 0)) _lastFailAt[k] = t;
   });
-  const _agingDone = (e) => {
-    if(!e.agingStart) return true;   // 시작 시각 없으면 경과로 간주 (구데이터 관용)
-    const st = new Date(e.agingStart).getTime();
-    return isNaN(st) ? true : (Date.now() - st) >= agingDurationMs;
-  };
-
   const todayNonbat = allEntries
     .filter(e => Array.isArray(e.works) && e.works.some(w => ENGRAVE_TARGET_WORKS.includes(w)))
-    .filter(e => String(e.status || '') === STATUS_AGING && _agingDone(e))   // 에이징 24시간 경과분만 — 검수대기로 넘기면 자동 제거
+    .filter(e => String(e.status || '') === STATUS_AGING)   // 에이징탭 건 전부(등록 직후부터) — 검수대기로 넘기면 자동 제거
     .filter(e => {
       const d = engraveDoneMap[String(e.id)];
       if(!d) return true;
@@ -13010,7 +13003,7 @@ function renderEngravePage() {
       '<div style="text-align:center;padding:60px 20px;background:#111;border:1px solid #222;border-radius:16px;">' +
       '<div style="font-size:64px;opacity:0.3;margin-bottom:20px;">🔍</div>' +
       '<div style="font-size:18px;color:#888;font-weight:600;">대기 중인 각인 작업이 없습니다</div>' +
-      '<div style="font-size:13px;color:#555;margin-top:10px;">에이징탭에서 검수대기로 넘기면 자동으로 표시됩니다</div>' +
+      '<div style="font-size:13px;color:#555;margin-top:10px;">논배터리 건을 수리 등록하면 자동으로 표시됩니다</div>' +
       '</div>';
     return;
   }
@@ -24090,7 +24083,7 @@ init();
     <!-- 사용 안내 -->
     <div style="margin-top:24px;padding:14px;background:#0d1a0d;border:1px solid #1a3a1a;border-radius:10px;font-size:12px;color:#888;line-height:1.7;">
       💡 <strong style="color:#aaa;">사용 방법</strong><br>
-      1. 에이징 24시간이 끝난 논배터리 건이 자동으로 표시됩니다 — <strong style="color:#aaa;">검수대기로 넘기면 목록에서도 자동으로 사라집니다</strong><br>
+      1. 논배터리 건은 수리 등록 직후 자동으로 표시됩니다 — <strong style="color:#aaa;">검수대기로 넘기면 목록에서도 자동으로 사라집니다</strong><br>
       2. <span style="color:#7ee787;">[📋 복사]</span> 클릭 → 각인용 시리얼이 클립보드에 복사되고 <strong style="color:#7ee787;">목록에서 사라집니다</strong> (기록은 이 PC에 저장 — 다음 날에도 다시 안 뜸)<br>
       3. 라이트번에 <span style="color:#7ee787;">Ctrl+V</span> → 각인 실행 → 각인 끝난 건을 전산에서 검수대기로 넘기세요<br>
       4. <span style="color:#e77eb1;">🔄 재작업</span> 배지 = 검수 불합격 이력이 있는 건 — 백커버를 교체했으면 재각인, 아니면 <span style="color:#999;">[건너뛰기]</span>
