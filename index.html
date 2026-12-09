@@ -13835,8 +13835,13 @@ const WORK_ROW2 = ['pcb', 'panel'];
 // 반환 형식: [{name, qty, modelOnly}]  (modelOnly: 공용이면 '', 아니면 기종값)
 // ⭐ v2.79o: 부품 기종 매칭 키 — T2N은 S2PRO_N과 사용 부품이 완전히 동일(같은 플랫폼)하므로
 //   부품 매핑·자동 차감·부품 목록에서 T2N = S2PRO_N 으로 취급한다.
-function partsModelKey(m) {
+// v3.68j: 부품·재고는 본체가 같으므로 배터리 유지 S2·S2PRO도 _N 부품을 씀 (표시용 normalizeModel 과 분리, v3.68i 전 동작 그대로)
+function _bodyModel_(m) {
   const n = (typeof normalizeModel === 'function') ? normalizeModel(m || '') : String(m || '').toUpperCase();
+  return n === 'S2' ? 'S2_N' : n === 'S2PRO' ? 'S2PRO_N' : n;
+}
+function partsModelKey(m) {
+  const n = _bodyModel_(m);
   return n === 'T2N' ? 'S2PRO_N' : n;
 }
 function getWorkParts(k, model) {
@@ -23308,12 +23313,12 @@ function _buildRestoreOps(e) {
       toRestore[pt.name] = (toRestore[pt.name] || 0) + pt.qty;
     }));
   }
-  const curModel = normalizeModel(e.model || '');
+  const curModel = _bodyModel_(e.model || '');   // v3.68j: 부품 기종 비교는 본체 기준
   const ops = [];
   for(const [partName, qty] of Object.entries(toRestore)) {
     if(qty <= 0) continue;
     const nm = partName.trim().toLowerCase();
-    let idx = stock.findIndex(pt => pt.name.trim().toLowerCase() === nm && normalizeModel(pt.model || '공용') === curModel);
+    let idx = stock.findIndex(pt => pt.name.trim().toLowerCase() === nm && _bodyModel_(pt.model || '공용') === curModel);
     if(idx < 0) idx = stock.findIndex(pt => pt.name.trim().toLowerCase() === nm && (pt.model || '공용') === '공용');
     if(idx < 0) idx = stock.findIndex(pt => pt.name.trim().toLowerCase() === nm);
     if(idx < 0) continue;
