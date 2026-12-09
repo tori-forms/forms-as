@@ -5223,7 +5223,8 @@ function _fillQuoteTpl(xml, d) {
 const MODEL_QUOTE = {
   'S2PRO_N': { code: '00007', name: 'S2Pro_N태블릿' },
   'S2_N':    { code: '',      name: 'S2_N태블릿' },
-  'S2':      { code: '',      name: 'S2태블릿' }
+  'S2':      { code: '',      name: 'S2태블릿' },
+  'S2PRO':   { code: '',      name: 'S2Pro태블릿' }   // v3.68i: 배터리 유지 S2PRO (견적서엔 품목명만 나감, 코드 열은 v2.72f에 뺌)
 };
 
 function getShipItemsByDate(dateKey, includeFree) {
@@ -11012,7 +11013,7 @@ function _excFixScan() {
     let works = x.works;
     if(!Array.isArray(works)) { try { works = JSON.parse(works || '[]'); } catch(e) { works = []; } }
     if(!works.length) return;
-    const mp = mpAll[x.model] || mpAll[normalizeModel(x.model)] || {};
+    const mp = mpAll[x.model] || mpAll[normalizeModel(x.model)] || mpAll[String(x.model || '').toUpperCase() + '_N'] || {};   // v3.68i: S2/S2PRO는 예전처럼 _N 부품표로
     const labor = works.reduce((s, k) => s + ((WORKS[k] && WORKS[k].price) || 0), 0);
     const parts = partsAmtOf(mp, works);   // ⭐ v2.79v: 공통(1건 1회) 포함 · nonbat_full→nonbat
     const expected = labor + parts;
@@ -13308,8 +13309,7 @@ function normalizeModel(m) {
   const model = String(m||'').toUpperCase();
   if(model === 'S2PRON') return 'S2PRO_N';
   if(model === 'S2N') return 'S2_N';
-  if(model === 'S2') return 'S2_N';
-  if(model === 'S2PRO') return 'S2PRO_N';
+  // v3.68i: S2·S2PRO(시리얼 끝 N 없음)는 배터리 유지 정식 기종 — _N(논배터리)으로 바꾸지 않음 (출고 목록·견적서에 논배터리로 잘못 찍히던 문제)
   return model;
 }
 
