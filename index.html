@@ -13549,20 +13549,22 @@ function initEngraveMode() {
   }
 
   // 데이터 로드 + 5초마다 자동 갱신 — ⭐ v3.68: 출입증이 있을 때만 (이 기기에서 로그인한 적이 있으면 자동 갱신)
-  _passRenew().then(() => {
-    if(!_passGet()) {
-      const s = document.getElementById('engrave-summary');
-      if(s) s.textContent = '이 기기에서 사내전산에 한 번 로그인하면 각인 화면이 열립니다';
-      return;
-    }
-    console.log('[ENGRAVE] 첫 데이터 로드 시작');
-    syncDataForEngrave();
-    setInterval(syncDataForEngrave, 5000);
-  });
+  // ⭐ v3.68l: 출입증 확인·갱신을 매 회차 함 — 시작 때 한 번만 하면 탭을 켜 둔 채 7일 뒤 끊김(12/10). 다른 탭에서 로그인하면 새로고침 없이 이어짐
+  syncDataForEngrave();
+  setInterval(syncDataForEngrave, 5000);
 }
 
 async function syncDataForEngrave() {
   console.log('[ENGRAVE] syncDataForEngrave 호출');
+  if(!window._engRenewP) window._engRenewP = _passRenew().finally(() => { window._engRenewP = null; });   // 5초 회차가 겹쳐도 갱신은 한 번만
+  await window._engRenewP;
+  if(!_passGet()) {
+    const s = document.getElementById('engrave-summary');
+    if(s) s.textContent = '이 기기에서 사내전산에 한 번 로그인하면 각인 화면이 열립니다';
+    const st = document.getElementById('engrave-sync-status');
+    if(st) st.innerHTML = '<span style="color:#ff6b6b;">●</span>  로그인 필요';
+    return;
+  }
   try {
     // syncData 우회: GAS 직접 호출 (DOM 의존 없음)
     const data = await gasCall({action:'load', noShip:1});
