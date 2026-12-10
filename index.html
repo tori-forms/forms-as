@@ -13555,6 +13555,11 @@ function initEngraveMode() {
 }
 
 async function syncDataForEngrave() {
+  if(window._engBusy) return;   // v3.68l: 앞 회차(갱신·불러오기)가 아직이면 건너뜀 — 느린 응답이 겹쳐 옛 답이 새 답을 덮지 않게
+  window._engBusy = true;
+  try { await _syncDataForEngrave(); } finally { window._engBusy = false; }
+}
+async function _syncDataForEngrave() {
   console.log('[ENGRAVE] syncDataForEngrave 호출');
   if(!window._engRenewP) window._engRenewP = _passRenew().finally(() => { window._engRenewP = null; });   // 5초 회차가 겹쳐도 갱신은 한 번만
   await window._engRenewP;
