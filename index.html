@@ -13555,8 +13555,8 @@ function initEngraveMode() {
   setInterval(syncDataForEngrave, 5000);
 }
 
-async function syncDataForEngrave() {
-  if(window._engBusy && Date.now() - window._engBusy < 130000) return;   // v3.68m: 앞 회차가 아직이면 건너뜀. 130초(불러오기 재시도 최대 120초) 넘게 안 끝나면 멈춘 것으로 보고 다시 시도
+async function syncDataForEngrave(force) {
+  if(window._engBusy && Date.now() - window._engBusy < (force === true ? 3000 : 130000)) return;   // v3.68n: 새로고침 버튼(force)은 앞 회차를 기다리지 않음(3초 안 연타만 막음). 늦은 옛 응답은 토큰으로 버려짐   // v3.68m: 앞 회차가 아직이면 건너뜀. 130초(불러오기 재시도 최대 120초) 넘게 안 끝나면 멈춘 것으로 보고 다시 시도
   const g = window._engBusy = Date.now();
   try { await _syncDataForEngrave(g); } finally { if(window._engBusy === g) window._engBusy = 0; }
 }
@@ -24101,7 +24101,7 @@ init();
       </div>
       <div style="display:flex;gap:10px;align-items:center;">
         <span id="engrave-sync-status" style="font-size:12px;color:#666;">●  연결됨</span>
-        <button onclick="syncDataForEngrave()" style="padding:6px 14px;border-radius:6px;border:1px solid #333;background:transparent;color:#aaa;font-size:12px;cursor:pointer;">↻ 새로고침</button>
+        <button onclick="syncDataForEngrave(true)" style="padding:6px 14px;border-radius:6px;border:1px solid #333;background:transparent;color:#aaa;font-size:12px;cursor:pointer;">↻ 새로고침</button>
       </div>
     </div>
 
