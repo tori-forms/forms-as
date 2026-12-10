@@ -13555,9 +13555,9 @@ function initEngraveMode() {
 }
 
 async function syncDataForEngrave() {
-  if(window._engBusy) return;   // v3.68l: 앞 회차(갱신·불러오기)가 아직이면 건너뜀 — 느린 응답이 겹쳐 옛 답이 새 답을 덮지 않게
-  window._engBusy = true;
-  try { await _syncDataForEngrave(); } finally { window._engBusy = false; }
+  if(window._engBusy && Date.now() - window._engBusy < 60000) return;   // v3.68l: 앞 회차가 아직이면 건너뜀(옛 답이 새 답을 덮지 않게). 60초 넘게 안 끝나면(응답이 멈춤) 다시 시도
+  window._engBusy = Date.now();
+  try { await _syncDataForEngrave(); } finally { window._engBusy = 0; }
 }
 async function _syncDataForEngrave() {
   console.log('[ENGRAVE] syncDataForEngrave 호출');
