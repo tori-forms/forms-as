@@ -3901,6 +3901,7 @@ document.getElementById('modal-alt').onclick = ()=>{ closeModal(); if(macb) macb
 
 // 앱 디자인 입력 모달 (prompt 대체). cb(value) 호출, 취소 시 cb 미호출
 function openPromptModal(title, msg, placeholder, cb, okText='확인', initVal='', onCancel) {
+  const secret = /암호|비밀번호/.test(placeholder || '');   // v3.68m: 2차 암호·마스터 비밀번호는 가리고, 브라우저가 입력값을 기억해 띄우지 않게
   const old = document.getElementById('prompt-modal'); if(old) old.remove();
   const html = `
   <div id="prompt-modal" style="position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:10001;display:flex;align-items:center;justify-content:center;padding:20px;">
@@ -3908,7 +3909,7 @@ function openPromptModal(title, msg, placeholder, cb, okText='확인', initVal='
       <div style="padding:16px 20px 4px;font-size:16px;font-weight:700;">${escapeHtml(title)}</div>
       <div style="padding:0 20px 14px;font-size:13px;color:var(--text2);line-height:1.6;white-space:pre-line;">${escapeHtml(msg)}</div>
       <div style="padding:0 20px 16px;">
-        <input id="prompt-modal-input" type="text" placeholder="${escapeHtml(placeholder||'')}" value="${escapeHtml(initVal||'')}" style="width:100%;height:40px;padding:0 12px;border:1px solid var(--border2,#d1d5db);border-radius:8px;font-size:14px;background:var(--surface,#fff);color:var(--text,#000);" />
+        <input id="prompt-modal-input" type="${secret ? 'password' : 'text'}" autocomplete="${secret ? 'new-password' : 'off'}" placeholder="${escapeHtml(placeholder||'')}" value="${escapeHtml(initVal||'')}" style="width:100%;height:40px;padding:0 12px;border:1px solid var(--border2,#d1d5db);border-radius:8px;font-size:14px;background:var(--surface,#fff);color:var(--text,#000);" />
       </div>
       <div style="padding:12px 20px;border-top:1px solid var(--border,#e5e7eb);display:flex;justify-content:flex-end;gap:8px;background:var(--surface2,#f3f4f6);">
         <button id="prompt-modal-cancel" style="padding:0 18px;height:38px;border:1px solid var(--border2,#d1d5db);background:var(--surface,#fff);color:var(--text,#000);border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;">취소</button>
@@ -13557,11 +13558,11 @@ function initEngraveMode() {
 }
 
 async function syncDataForEngrave() {
-  if(window._engBusy && Date.now() - window._engBusy < 60000) return;   // v3.68l: 앞 회차가 아직이면 건너뜀(옛 답이 새 답을 덮지 않게). 60초 넘게 안 끝나면(응답이 멈춤) 다시 시도
-  window._engBusy = Date.now();
-  try { await _syncDataForEngrave(); } finally { window._engBusy = 0; }
+  if(window._engBusy && Date.now() - window._engBusy < 130000) return;   // v3.68m: 앞 회차가 아직이면 건너뜀. 130초(불러오기 재시도 최대 120초) 넘게 안 끝나면 멈춘 것으로 보고 다시 시도
+  const g = window._engBusy = Date.now();
+  try { await _syncDataForEngrave(g); } finally { if(window._engBusy === g) window._engBusy = 0; }
 }
-async function _syncDataForEngrave() {
+async function _syncDataForEngrave(g) {
   console.log('[ENGRAVE] syncDataForEngrave 호출');
   if(!window._engRenewP) window._engRenewP = _passRenew().finally(() => { window._engRenewP = null; });   // 5초 회차가 겹쳐도 갱신은 한 번만
   await window._engRenewP;
@@ -13575,6 +13576,7 @@ async function _syncDataForEngrave() {
   try {
     // syncData 우회: GAS 직접 호출 (DOM 의존 없음)
     const data = await gasCall({action:'load', noShip:1});
+    if(g && window._engBusy !== g) { console.log('[ENGRAVE] 늦게 온 옛 응답 버림'); return; }   // v3.68m: 뒤 회차가 이미 시작됨, 옛 데이터로 덮지 않음
     console.log('[ENGRAVE] gasCall 응답:', data ? 'OK' : 'EMPTY');
     if(!data || data.ok === false) throw new Error((data && data.error) || 'empty');   // ⭐ v3.68: 거절을 빈 화면으로 반영하지 않음
 
