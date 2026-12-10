@@ -13566,6 +13566,7 @@ async function _syncDataForEngrave(g) {
   console.log('[ENGRAVE] syncDataForEngrave 호출');
   if(!window._engRenewP) window._engRenewP = _passRenew().finally(() => { window._engRenewP = null; });   // 5초 회차가 겹쳐도 갱신은 한 번만
   await window._engRenewP;
+  if(g && window._engBusy !== g) return;   // v3.68n: 갱신 기다리는 사이 새 회차가 시작됐으면 불러오기 안 보냄(요청 몰림 막음)
   if(!_passGet()) {
     const s = document.getElementById('engrave-summary');
     if(s) s.textContent = '이 기기에서 사내전산에 한 번 로그인하면 각인 화면이 열립니다';
