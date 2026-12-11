@@ -1201,7 +1201,8 @@ window.addEventListener('DOMContentLoaded', function(){
         </div>
         <div class="form-group">
           <label class="form-label">시리얼 번호</label>
-          <input type="text" id="inp-serial" placeholder="예: SN12345678" style="width:200px;" oninput="this.value=this.value.toUpperCase().replace(/_/g,'');autoDetectModel();renderSerialHistory();">
+          <input type="text" id="inp-serial" placeholder="예: SN12345678" style="width:200px;" oninput="this.value=this.value.toUpperCase().replace(/_/g,'');autoDetectModel();renderSerialHistory();irReqHint();">
+          <div id="ir-req-hint" style="font-size:12px;font-weight:700;color:#7c3aed;margin-top:4px;max-width:320px;"></div>
         </div>
         <div class="form-group">
           <label class="form-label">기종</label>
@@ -17879,7 +17880,7 @@ async function registerExchange() {
    1차: 수리 승인·거부는 엔지니어가 고객사 답을 받고 대신 누른다. 2차에 고객사 대시보드 승인 버튼 + 티미 슬랙 알림.
    승인 건은 수리 등록할 때까지 탭 배지·상단 배너로 계속 남는다 (알림을 놓쳐도 사라지지 않게). */
 const IR_ITEMS = [['power','전원'], ['screen','화면'], ['touch','터치'], ['func','기타기능'], ['exterior','외관']];
-const IR_ST = { wait:['승인 대기','#d97706'], approved:['수리 승인 · 등록 대기','#dc2626'], declined:['수리 거부 · 검사만','#6b7280'], converted:['수리 등록됨','#16a34a'] };
+const IR_ST = { requested:['고객사 요청 · 검사 대기','#7c3aed'], canceled:['고객사 취소','#9ca3af'], wait:['승인 대기','#d97706'], approved:['수리 승인 · 등록 대기','#dc2626'], declined:['수리 거부 · 검사만','#6b7280'], converted:['수리 등록됨','#16a34a'] };
 window._irItems = {};      // 항목 키 → '정상' | '이상'
 window._irShowAll = false;
 // 수리 등록과 같은 규칙: 기타작업은 논배터리(백커버 포함)가 아니면 자동 포함, 논배터리면 제외.
@@ -17966,6 +17967,7 @@ function irResetForm() {
   clearChecks();
   window._irMode = false;
   irModeChange();
+  irReqHint();
 }
 // [검사 등록] — addEntry가 검사요청 모드일 때 여기로 넘긴다
 async function irRegister() {
@@ -17979,20 +17981,29 @@ async function irRegister() {
   }
   const items = Object.fromEntries(IR_ITEMS.map(([k]) => [k, { r: window._irItems[k] || '정상', n: (document.getElementById('ir-n-' + k)?.value || '').trim() }]));
   const works = irWorksFromForm();
+  const reqRow = irReqFor(serial);   // v3.69: 고객사가 대시보드에서 요청한 건이면 그 줄을 검사 결과로 채움
   // 저장 실패로 보였지만 실제론 저장됐을 수 있으므로, 같은 시리얼 재시도는 같은 id로 (서버 멱등)
   const _rt = window._irRetry && window._irRetry.serial === serial ? window._irRetry.id : '';
-  const rec = { id: _rt || String(Date.now()), worker, serial, model, date: new Date().toISOString(), items,
+  const rec = { id: reqRow ? String(reqRow.id) : (_rt || String(Date.now())), worker, serial, model, date: new Date().toISOString(), items, symptom: reqRow ? reqRow.symptom || '' : '',
     opinion: document.getElementById('ir-opinion').value.trim(), works,
     needText: document.getElementById('ir-need').value.trim(), labor: irLabor(works), status: 'wait', statusAt: '', repairId: '' };
   const btn = document.getElementById('btn-add');
   btn.disabled = true; btn.textContent = '저장 중...';
   try {
-    const res = await gasCall({ action: 'addInspReq', id: rec.id, worker, serial, model, date: rec.date,
-      items: JSON.stringify(items), opinion: rec.opinion, works: JSON.stringify(works), needText: rec.needText, labor: rec.labor });
+    const body = { id: rec.id, worker, serial, model, date: rec.date,
+      items: JSON.stringify(items), opinion: rec.opinion, works: JSON.stringify(works), needText: rec.needText, labor: rec.labor };
+    const res = await gasCall(reqRow ? Object.assign({ action: 'updateInspReq', status: 'wait' }, body) : Object.assign({ action: 'addInspReq' }, body));
+    if(reqRow && res && res.error === 'canceled') {
+      reqRow.status = 'canceled';
+      notify(`${serial} 고객사가 검사 요청을 취소했습니다. [검사 등록]을 다시 누르면 새 검사로 등록됩니다.`, 'error');
+      btn.disabled = false; btn.textContent = '검사 등록';
+      renderInspReqs(); irReqHint();
+      return;
+    }
     if(res && res.ok === false) throw new Error(res.error || 'fail');
     window._irRetry = null;
-    inspReqList.push(rec);
-    markPendingChange('inspReqs', rec.id, { type: 'add', data: rec }, 180000);
+    if(reqRow) { Object.assign(reqRow, rec); markPendingChange('inspReqs', rec.id, { type: 'update', data: rec }, 180000); }
+    else { inspReqList.push(rec); markPendingChange('inspReqs', rec.id, { type: 'add', data: rec }, 180000); }
     notify(`${serial} 검사요청 등록 완료 — 검사요청 현황 탭의 [내역서(엑셀)]로 받으세요`);
     btn.disabled = false;
     irResetForm();
@@ -18067,6 +18078,29 @@ function _irAfterRepair(serial, repairId) {
     .catch(() => notify('검사요청 상태 저장 실패 — 검사요청 현황에서 확인하세요.', 'error'));
   try { renderInspReqs(); } catch(e) {}
 }
+// v3.69: 고객사가 대시보드에서 넣은 검사 요청(검사 대기) 중 이 시리얼 것
+const irReqFor = s => s ? inspReqList.find(x => x.status === 'requested' && normalizeSerial(x.serial) === s) : null;
+// 시리얼 칸 아래 안내. 고객사 요청 건이면 검사요청 모드로 바꾸고, 시리얼을 다른 것으로 고치면 되돌림
+function irReqHint() {
+  const inp = document.getElementById('inp-serial'), h = document.getElementById('ir-req-hint');
+  const s = normalizeSerial(inp ? inp.value.trim() : ''), r = irReqFor(s);
+  if(h) h.innerHTML = r ? `📋 고객사 검사 요청 건 (${toLocalDay(r.date)} 요청)${r.symptom ? '<br>접수 증상: ' + escapeHtml(r.symptom) : ''}` : '';
+  if(r) { if(window._irAutoFor !== s) { window._irAutoFor = s; if(!window._irMode) { window._irMode = true; irModeChange(); } } }
+  else if(window._irAutoFor && window._irAutoFor !== s) { window._irAutoFor = ''; if(window._irMode) { window._irMode = false; irModeChange(); } }
+}
+function irReqToggle(k) { const g = (window._irReqDays || [])[k]; if(!g) return; window._irReqOpen[g.d] = !window._irReqOpen[g.d]; renderInspReqs(); }
+// 목록의 [검사하기] — 수리 등록 화면에 시리얼을 넣고 검사요청 모드로
+function irFromReq(id) {
+  const r = inspReqList.find(x => String(x.id) === String(id));
+  if(!r) return;
+  const _inputBtn = document.querySelector('.nav-btn[onclick*="switchTab(\'input\'"]');
+  if(_inputBtn) switchTab('input', _inputBtn);
+  const inp = document.getElementById('inp-serial');
+  inp.value = normalizeSerial(r.serial);
+  try { autoDetectModel(); renderSerialHistory(); } catch(e) {}
+  irReqHint();
+  try { inp.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch(e) {}
+}
 const _irDays = v => { const t = new Date(v).getTime(); return isFinite(t) ? Math.floor((Date.now() - t) / 864e5) : 0; };
 function renderInspReqs() {
   const approved = inspReqList.filter(x => x.status === 'approved');
@@ -18085,15 +18119,31 @@ function renderInspReqs() {
   }
   const el = document.getElementById('ir-list');
   if(!el) return;
-  const list = inspReqList.filter(x => window._irShowAll || x.status === 'wait' || x.status === 'approved')
+  const live = x => x.status === 'requested' || x.status === 'wait' || x.status === 'approved';
+  const all = inspReqList.filter(x => window._irShowAll || live(x))
     .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const list = all.filter(x => x.status !== 'requested');
+  const days = window._irReqDays = [];
+  all.forEach(x => { if(x.status !== 'requested') return; const d = toLocalDay(x.date); let g = days.find(y => y.d === d); if(!g) days.push(g = { d, l: [] }); g.l.push(x); });
+  window._irReqOpen = window._irReqOpen || {};
+  const grp = days.map((g, k) => {
+    const open = !!window._irReqOpen[g.d], sym = g.l.filter(x => x.symptom).length;
+    const main = `<tr style="cursor:pointer;background:rgba(124,58,237,.06);" onclick="irReqToggle(${k})"><td style="white-space:nowrap;">${open ? '▾' : '▸'} ${escapeHtml(g.d)}</td>
+      <td colspan="3"><b>고객사 검사 요청 ${g.l.length}대</b> <span style="color:var(--text2);">(증상 있음 ${sym}대)</span></td>
+      <td colspan="4" style="color:var(--text2);">기기가 오면 수리 등록 화면에 시리얼을 넣고 검사하세요</td>
+      <td><span style="font-weight:700;color:${IR_ST.requested[1]};white-space:nowrap;">검사 대기</span></td><td></td></tr>`;
+    if(!open) return main;
+    return main + `<tr><td colspan="10" style="padding:0 12px 10px;"><div style="max-height:320px;overflow:auto;"><table style="font-size:12.5px;"><thead><tr><th>시리얼</th><th>접수 증상</th><th></th></tr></thead><tbody>${g.l.map(x =>
+      `<tr><td><b>${escapeHtml(x.serial)}</b></td><td>${escapeHtml(x.symptom || '-')}</td><td style="white-space:nowrap;"><button class="btn btn-sm btn-primary" onclick="irFromReq('${escapeJs(x.id)}')">검사하기</button> <button class="btn btn-sm" onclick="irDelete('${escapeJs(x.id)}')">삭제</button></td></tr>`).join('')}</tbody></table></div></td></tr>`;
+  }).join('');
   const cnt = document.getElementById('ir-count');
-  if(cnt) cnt.textContent = `진행 중 ${inspReqList.filter(x => x.status === 'wait' || x.status === 'approved').length}건 / 전체 ${inspReqList.length}건`;
+  const nReq = inspReqList.filter(x => x.status === 'requested').length;
+  if(cnt) cnt.textContent = `진행 중 ${inspReqList.filter(x => x.status === 'wait' || x.status === 'approved').length}건` + (nReq ? ` / 고객사 요청 검사 대기 ${nReq}대` : '') + ` / 전체 ${inspReqList.length}건`;
   const toggle = `<button class="btn btn-sm" style="margin-bottom:8px;" onclick="window._irShowAll=!window._irShowAll;renderInspReqs()">${window._irShowAll ? '진행 중만 보기' : '완료·거부 건도 보기'}</button>`;
-  if(!list.length) { el.innerHTML = toggle + '<div class="empty" style="padding:18px;">진행 중인 검사요청이 없습니다.</div>'; return; }
+  if(!list.length && !days.length) { el.innerHTML = toggle + '<div class="empty" style="padding:18px;">진행 중인 검사요청이 없습니다.</div>'; return; }
   el.innerHTML = toggle + `<div class="table-wrap"><table style="font-size:12.5px;">
     <thead><tr><th>검사일</th><th>시리얼</th><th>기종</th><th>접수 증상</th><th>검사자</th><th>이상 항목</th><th>수리 필요 항목</th><th style="text-align:right">예상 공임비</th><th>상태</th><th></th></tr></thead>
-    <tbody>${list.map(x => {
+    <tbody>${grp}${list.map(x => {
       const bad = IR_ITEMS.filter(([k]) => x.items?.[k]?.r === '이상').map(([, l]) => l).join(', ') || '없음';
       const [stL, stC] = IR_ST[x.status] || [x.status, '#6b7280'];
       const id = escapeJs(x.id);
