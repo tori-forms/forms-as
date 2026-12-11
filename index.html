@@ -17992,7 +17992,14 @@ async function irRegister() {
   try {
     const body = { id: rec.id, worker, serial, model, date: rec.date,
       items: JSON.stringify(items), opinion: rec.opinion, works: JSON.stringify(works), needText: rec.needText, labor: rec.labor };
-    const res = await gasCall(reqRow ? Object.assign({ action: 'updateInspReq', status: 'wait' }, body) : Object.assign({ action: 'addInspReq' }, body));
+    const res = await gasCall(reqRow ? Object.assign({ action: 'updateInspReq', status: 'wait', expect: 'requested' }, body) : Object.assign({ action: 'addInspReq' }, body));
+    if(reqRow && res && res.error === 'not_requested') {   // 다른 직원이 먼저 검사했거나 화면이 낡음 — 덮어쓰지 않음
+      if(res.status) reqRow.status = res.status;
+      notify(`${serial} 이미 다른 화면에서 검사 등록된 요청입니다. 검사요청 현황에서 확인하세요.`, 'error');
+      btn.disabled = false; btn.textContent = '검사 등록';
+      renderInspReqs(); irReqHint();
+      return;
+    }
     if(reqRow && res && res.error === 'canceled') {
       reqRow.status = 'canceled';
       notify(`${serial} 고객사가 검사 요청을 취소했습니다. [검사 등록]을 다시 누르면 새 검사로 등록됩니다.`, 'error');
@@ -18068,9 +18075,14 @@ function irToRepair(id) {
   notify('검사 때 고른 수리 항목을 채웠습니다 — 부품 확인 후 [수리 등록]을 누르세요.');
 }
 function _irAfterRepair(serial, repairId) {
-  const L = window._irLink;
-  if(!L || !normalizeSerial(serial).startsWith(L.serial)) return;   // startsWith: 논배 작업 시 N 자동 부착 대비
-  window._irLink = null;
+  let L = window._irLink;
+  if(L && normalizeSerial(serial).startsWith(L.serial)) window._irLink = null;
+  else {
+    // v3.69: 고객사 검사 요청 건을 검사 없이 바로 수리 등록하면 그 요청도 '수리 등록됨'으로 닫음(검사 대기로 남지 않게)
+    const q = inspReqList.find(x => x.status === 'requested' && normalizeSerial(serial).startsWith(normalizeSerial(x.serial)));
+    if(!q) return;
+    L = { id: String(q.id) };
+  }
   const r = inspReqList.find(x => String(x.id) === L.id);
   if(r) { r.status = 'converted'; r.repairId = String(repairId); r.statusAt = new Date().toISOString(); }
   markPendingChange('inspReqs', L.id, { type: 'update', data: { status: 'converted', repairId: String(repairId) } }, 180000);
@@ -18148,6 +18160,7 @@ function renderInspReqs() {
       const [stL, stC] = IR_ST[x.status] || [x.status, '#6b7280'];
       const id = escapeJs(x.id);
       const acts = [`<button class="btn btn-sm btn-primary" onclick="irExcel('${id}')" title="엑셀로 받아서 금액 등 수정 가능">내역서(엑셀)</button>`, `<button class="btn btn-sm" onclick="irPrint('${id}')">인쇄</button>`];
+      if(x.status === 'canceled') acts.splice(0, acts.length, `<button class="btn btn-sm" onclick="irDelete('${id}')">삭제</button>`);   // 검사 안 한 취소 건: 빈 내역서 대신 삭제만
       if(x.status === 'wait') acts.push(`<button class="btn btn-sm btn-primary" onclick="irSetStatus('${id}','approved')">수리 승인</button>`, `<button class="btn btn-sm" onclick="irSetStatus('${id}','declined')">수리 거부</button>`, `<button class="btn btn-sm btn-danger" onclick="irDelete('${id}')">삭제</button>`);
       if(x.status === 'approved') acts.push(`<button class="btn btn-sm btn-primary" onclick="irToRepair('${id}')">수리 등록으로</button>`, `<button class="btn btn-sm" onclick="irSetStatus('${id}','wait')">승인 취소</button>`);
       if(x.status === 'declined') acts.push(`<button class="btn btn-sm" onclick="irSetStatus('${id}','wait')">되돌리기</button>`);
