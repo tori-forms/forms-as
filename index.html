@@ -18092,7 +18092,7 @@ function renderInspReqs() {
   const toggle = `<button class="btn btn-sm" style="margin-bottom:8px;" onclick="window._irShowAll=!window._irShowAll;renderInspReqs()">${window._irShowAll ? '진행 중만 보기' : '완료·거부 건도 보기'}</button>`;
   if(!list.length) { el.innerHTML = toggle + '<div class="empty" style="padding:18px;">진행 중인 검사요청이 없습니다.</div>'; return; }
   el.innerHTML = toggle + `<div class="table-wrap"><table style="font-size:12.5px;">
-    <thead><tr><th>검사일</th><th>시리얼</th><th>기종</th><th>검사자</th><th>이상 항목</th><th>수리 필요 항목</th><th style="text-align:right">예상 공임비</th><th>상태</th><th></th></tr></thead>
+    <thead><tr><th>검사일</th><th>시리얼</th><th>기종</th><th>접수 증상</th><th>검사자</th><th>이상 항목</th><th>수리 필요 항목</th><th style="text-align:right">예상 공임비</th><th>상태</th><th></th></tr></thead>
     <tbody>${list.map(x => {
       const bad = IR_ITEMS.filter(([k]) => x.items?.[k]?.r === '이상').map(([, l]) => l).join(', ') || '없음';
       const [stL, stC] = IR_ST[x.status] || [x.status, '#6b7280'];
@@ -18101,7 +18101,7 @@ function renderInspReqs() {
       if(x.status === 'wait') acts.push(`<button class="btn btn-sm btn-primary" onclick="irSetStatus('${id}','approved')">수리 승인</button>`, `<button class="btn btn-sm" onclick="irSetStatus('${id}','declined')">수리 거부</button>`, `<button class="btn btn-sm btn-danger" onclick="irDelete('${id}')">삭제</button>`);
       if(x.status === 'approved') acts.push(`<button class="btn btn-sm btn-primary" onclick="irToRepair('${id}')">수리 등록으로</button>`, `<button class="btn btn-sm" onclick="irSetStatus('${id}','wait')">승인 취소</button>`);
       if(x.status === 'declined') acts.push(`<button class="btn btn-sm" onclick="irSetStatus('${id}','wait')">되돌리기</button>`);
-      return `<tr><td>${escapeHtml(toLocalDay(x.date))}</td><td><b>${escapeHtml(x.serial)}</b></td><td>${escapeHtml(x.model)}</td><td>${escapeHtml(x.worker)}</td>
+      return `<tr><td>${escapeHtml(toLocalDay(x.date))}</td><td><b>${escapeHtml(x.serial)}</b></td><td>${escapeHtml(x.model)}</td><td>${escapeHtml(x.symptom || '-')}</td><td>${escapeHtml(x.worker)}</td>
         <td>${escapeHtml(bad)}</td><td>${escapeHtml(x.needText || '-')}</td><td style="text-align:right;">${fmt(x.labor || 0)}원</td>
         <td><span style="font-weight:700;color:${stC};white-space:nowrap;">${stL}</span></td><td style="white-space:nowrap;">${acts.join(' ')}</td></tr>`;
     }).join('')}</tbody></table></div>`;
