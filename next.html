@@ -18268,29 +18268,32 @@ async function srPasteSel(i) {
   if(miss.length) notify(`${rows.length}개 선택. 이 묶음 미출고 목록에 없는 시리얼 ${miss.length}개: ${miss.slice(0, 5).join(', ')}${miss.length > 5 ? ' …' : ''}`, 'error');
   else notify(`${rows.length}개 선택`);
 }
-// ⭐ v3.43: 외부 작업 요청 묶음별 견적서 — 묶음 전체 대수 × 단가(VAT 포함), AS 견적서 양식 재사용
+// ⭐ v3.43: 외부 작업 요청 견적서 — 대수 × 단가(VAT 포함), AS 견적서 양식 재사용
+// ⭐ v3.62: 부분 출고 — 출고일별로 그날 출고분만 견적(티오더: 태블릿 전달일 기준). 날짜마다 따로라 같은 대수가 두 번 청구되지 않음. 일련번호 = 그 출고일
+// v3.68o: 같은 날 출고면 묶음이 달라도 견적서 한 장(줄 = 기종·작업). 묶음 카드의 버튼도 그날 전체로 냄
 function srQuote(i) {
-  // ⭐ v3.62: 부분 출고 — 출고일별로 그날 출고분만 견적(티오더: 태블릿 전달일 기준). 날짜마다 따로라 같은 대수가 두 번 청구되지 않음. 일련번호 = 그 출고일
-  const n = window._srGroups[i], shipped = specialReqList.filter(x => x.batch === n && x.status === 'shipped');
-  const dayOf = r => r.shipDate || '';
-  const dates = [...new Set(shipped.map(dayOf))].sort();
+  const n = window._srGroups[i], dayOf = r => r.shipDate || '';
+  const dates = [...new Set(specialReqList.filter(x => x.batch === n && x.status === 'shipped').map(dayOf))].sort();
   if(!dates.length) { notify('출고 완료된 시리얼이 없습니다.', 'error'); return; }
   const go = d => {
     d = String(d).trim();
-    if(!shipped.some(r => dayOf(r) === d)) { notify(`${d} 출고분이 없습니다. 출고일: ${dates.join(', ')}`, 'error'); return; }
-    return srQuoteFor(n, d);
+    if(!dates.includes(d)) { notify(`${d} 출고분이 없습니다. 출고일: ${dates.join(', ')}`, 'error'); return; }
+    return srQuoteDay(d);
   };
   if(dates.length === 1) return go(dates[0]);
-  openPromptModal('견적서 출고일', `출고일별로 그날 출고분만 견적서를 만듭니다.\n${dates.map(d => `${d || '(출고일 없음)'}: ${shipped.filter(r => dayOf(r) === d).length}대`).join('\n')}`,
+  const dayCnt = d => specialReqList.filter(x => x.status === 'shipped' && dayOf(x) === d).length;
+  openPromptModal('견적서 출고일', `출고일 하나에 견적서 한 장입니다. 그날 다른 묶음 출고분도 같이 들어갑니다.\n${dates.map(d => `${d || '(출고일 없음)'}: 그날 전체 ${dayCnt(d)}대`).join('\n')}`,
     'YYYY-MM-DD', go, '견적서 발행', dates[dates.length - 1]);
 }
-// 묶음 n의 출고일 d 출고분만 견적서 (srQuote와 출고 내역이 같이 씀)
-function srQuoteFor(n, d) {
-  const rows = specialReqList.filter(x => x.batch === n && x.status === 'shipped' && (x.shipDate || '') === d);
+// 출고일 d의 외부 작업 출고분 전체를 견적서 한 장으로 (srQuote와 출고 내역이 같이 씀)
+function srQuoteDay(d) {
+  if(!d) { notify('출고일 없는 출고분은 견적서를 낼 수 없습니다.', 'error'); return; }
+  const rows = specialReqList.filter(x => x.status === 'shipped' && (x.shipDate || '') === d);
   if(!rows.length) { notify(`${d} 출고분이 없습니다.`, 'error'); return; }
-  const works = [...new Set(rows.map(r => r.work).filter(Boolean))].join('·');
-  return issueQuote(`${n} ${d}`, { items: rows.map(r => ({ model: r.model, total: Number(r.price) || 0 })), serialNo: d ? d.replace(/-/g, '/') : n,
-    name: m => `${m}태블릿 ${works}`, file: `폼즈_외부작업견적서_${String(n).replace(/[\/:*?"<>|\s]+/g, '')}_${d.replace(/-/g, '')}.docx` });
+  const SEP = '\u0001';   // 줄을 기종+작업으로 나눔(같은 S2PRO라도 펌웨어 설치/변경은 따로 줄)
+  return issueQuote(`외부작업 ${d}`, { items: rows.map(r => ({ model: r.model + SEP + (r.work || ''), total: Number(r.price) || 0 })),
+    serialNo: d.replace(/-/g, '/') || '-', name: k => { const [m, w] = k.split(SEP); return `${m}태블릿 ${w}`.trim(); },
+    file: `폼즈_외부작업견적서_${d.replace(/-/g, '')}.docx` });
 }
 // ⭐ v3.67: 출고 내역 — 출고완료분을 출고일·묶음별로 묶어 보고 그 줄에서 견적서 (민규님 2026-12-02)
 function srView(v) {
@@ -18303,13 +18306,13 @@ function srView(v) {
 function renderSrShipLog() {
   const el = document.getElementById('sr-ship-pane'); if(!el || window._srView !== 'ship') return;
   const g = new Map();
-  specialReqList.filter(x => x.status === 'shipped').forEach(x => { const k = (x.shipDate || '') + '\u0001' + x.batch; if(!g.has(k)) g.set(k, []); g.get(k).push(x); });
+  specialReqList.filter(x => x.status === 'shipped').forEach(x => { const k = x.shipDate || ''; if(!g.has(k)) g.set(k, []); g.get(k).push(x); });   // v3.68o: 출고일 하나 = 한 줄 = 견적서 한 장
   const keys = window._srShipKeys = [...g.keys()].sort((a, b) => b.localeCompare(a));
   if(!keys.length) { el.innerHTML = '<div class="empty" style="padding:18px;">출고 완료된 외부 작업이 없습니다.</div>'; return; }
   window._srShipOpen = window._srShipOpen || {};
   let tot = 0, totAmt = 0;
   const body = keys.map((k, i) => {
-    const rows = g.get(k), [d, b] = k.split('\u0001'), amt = rows.reduce((s, r) => s + (Number(r.price) || 0), 0);
+    const rows = g.get(k), d = k, b = [...new Set(rows.map(r => r.batch))].sort().join(', '), amt = rows.reduce((s, r) => s + (Number(r.price) || 0), 0);
     tot += rows.length; totAmt += amt;
     const kinds = [...new Set(rows.map(r => `${r.model} ${r.work}`))].join(', ');
     const open = !!window._srShipOpen[k];
@@ -18319,11 +18322,11 @@ function renderSrShipLog() {
       + (open ? `<tr><td colspan="6" style="font-family:monospace;font-size:12px;line-height:1.7;">${rows.map(r => escapeHtml(r.serial)).sort().join(' ')}</td></tr>` : '');
   }).join('');
   el.innerHTML = `<div class="card"><div style="font-size:13px;margin-bottom:8px;">출고 ${keys.length}건 · 총 <b>${fmt(tot)}대 = ${fmt(totAmt)}원</b>
-      <span style="color:var(--text3);">— 출고일·묶음별. 견적서는 그날 출고분만 나옵니다.</span></div>
+      <span style="color:var(--text3);">— 출고일별. 같은 날 출고는 묶음이 달라도 견적서 한 장입니다.</span></div>
     <div class="table-wrap"><table style="font-size:12.5px;"><thead><tr><th>출고일</th><th>묶음</th><th>기종·작업</th><th>대수</th><th>금액</th><th></th></tr></thead><tbody>${body}</tbody></table></div></div>`;
 }
-function srShipQuote(i) { const k = (window._srShipKeys || [])[i]; if(!k) return; const [d, b] = k.split('\u0001'); srQuoteFor(b, d); }
-function srShipToggle(i) { const k = (window._srShipKeys || [])[i]; if(!k) return; window._srShipOpen[k] = !window._srShipOpen[k]; renderSrShipLog(); }
+function srShipQuote(i) { const k = (window._srShipKeys || [])[i]; if(k == null) return; srQuoteDay(k); }
+function srShipToggle(i) { const k = (window._srShipKeys || [])[i]; if(k == null) return; window._srShipOpen[k] = !window._srShipOpen[k]; renderSrShipLog(); }
 function srToggleOpen(i) { const b = window._srGroups[i]; window._srOpen[b] = !window._srOpen[b]; renderSpecialReqs(); }
 function renderSpecialReqs() {
   const el = document.getElementById('sr-list'); if(!el) return;
@@ -18367,7 +18370,7 @@ function renderSpecialReqs() {
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
         ${btn(`작업 완료 → 출고대기 (${c.in})`, "'ready','all'", 'btn-primary', !c.in)} ${btn(`출고 완료 (${c.ready})`, "'ship','all'", 'btn-primary', !c.ready)}
         <button class="btn btn-sm" onclick="srToggleOpen(${i})">${open ? '접기' : '시리얼 펼치기'}</button>
-        <button class="btn btn-sm" ${c.shipped ? 'title="출고일별로 그날 출고분만 발행"' : 'disabled title="출고 완료 후 발행"'} onclick="srQuote(${i})">🧾 견적서</button>
+        <button class="btn btn-sm" ${c.shipped ? 'title="출고일별 한 장 (그날 다른 묶음 출고분 포함)"' : 'disabled title="출고 완료 후 발행"'} onclick="srQuote(${i})">🧾 견적서</button>
         ${btn('삭제', "'del','all'", 'btn-danger')}</div>${body}</div>`;
   }).join('');
 }
